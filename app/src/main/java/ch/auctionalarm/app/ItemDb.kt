@@ -64,7 +64,7 @@ object ItemDb {
     /** Loads names for all [ids] that are not known yet. */
     suspend fun loadNames(api: Api, ids: Collection<Int>, onProgress: suspend (done: Int, total: Int) -> Unit) =
         withContext(Dispatchers.IO) {
-            val missing = ids.filter { it !in items }
+            val missing = ids.distinct().filter { !items.containsKey(it) }
             if (missing.isEmpty()) return@withContext
             val gate = Semaphore(8)
             var done = 0
@@ -109,7 +109,7 @@ object ItemDb {
     }
 
     fun add(id: Int, name: String) {
-        if (id !in items) {
+        if (!items.containsKey(id)) {
             items[id] = ItemInfo(name, "COMMON", null)
             dirty = true
         }
