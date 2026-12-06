@@ -133,6 +133,7 @@ fun AddWatchDialog(itemId: Int, onDone: (added: Boolean) -> Unit) {
     val suggested = AppModel.market.firstOrNull { it.item == itemId }?.minUnit
     var qty by remember { mutableStateOf("1") }
     var price by remember { mutableStateOf(suggested?.let { Money.format(it) } ?: "") }
+    var buy by remember { mutableStateOf("") }
     val hours = listOf(12, 24, 48, 0)
     val labels = listOf("12 h", "24 h", "48 h", "weiss nicht")
     var chosen by remember { mutableIntStateOf(1) }
@@ -154,6 +155,8 @@ fun AddWatchDialog(itemId: Int, onDone: (added: Boolean) -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(price, { price = it }, label = { Text("Preis pro Stück") },
                     placeholder = { Text("z. B. 21s oder 1g 50s") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(buy, { buy = it }, label = { Text("Einkaufspreis pro Stück (optional)") },
+                    placeholder = { Text("für die Gewinnberechnung") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Text("Laufzeit", style = MaterialTheme.typography.labelLarge)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     labels.forEachIndexed { i, l -> FilterChip(selected = chosen == i, onClick = { chosen = i }, label = { Text(l) }) }
@@ -165,7 +168,8 @@ fun AddWatchDialog(itemId: Int, onDone: (added: Boolean) -> Unit) {
             TextButton(onClick = {
                 val n = qty.toIntOrNull()
                 val p = Money.parse(price)
-                if (n == null || n <= 0 || p == null) {
+                val b = if (buy.isBlank()) 0.0 else Money.parse(buy)
+                if (n == null || n <= 0 || p == null || b == null) {
                     error = "Menge oder Preis ungültig (z. B. 20 und 21s)."
                     return@TextButton
                 }
@@ -173,7 +177,7 @@ fun AddWatchDialog(itemId: Int, onDone: (added: Boolean) -> Unit) {
                 val now = Api.now()
                 synchronized(store) {
                     store.watches.add(Watch(store.newId(), itemId, ItemDb.name(itemId), n, p,
-                        if (hours[chosen] > 0) now + hours[chosen] * 3600L else 0L, now))
+                        if (hours[chosen] > 0) now + hours[chosen] * 3600L else 0L, now, buyUnit = b))
                     store.save()
                 }
                 AppModel.changed()

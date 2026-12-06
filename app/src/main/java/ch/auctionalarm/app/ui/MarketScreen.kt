@@ -62,6 +62,23 @@ import java.util.Locale
 
 private enum class Sort(val label: String) { PRICE("Günstigste"), NAME("Name"), QTY("Menge"), OFFERS("Angebote") }
 
+/** Market categories by WoW item class / subclass. */
+enum class Category(val label: String, val test: (cls: Int, sub: Int) -> Boolean) {
+    ALL("Alle", { _, _ -> true }),
+    FAV("★ Favoriten", { _, _ -> true }),
+    LEATHER("Leder & Felle", { c, s -> c == 7 && s == 6 }),
+    HERB("Kräuter", { c, s -> c == 7 && s == 9 }),
+    METAL("Erz & Stein", { c, s -> c == 7 && s == 7 }),
+    CLOTH("Stoff", { c, s -> c == 7 && s == 5 }),
+    ELEMENTAL("Elementar", { c, s -> c == 7 && s == 10 }),
+    ENCHANT("Verzauberung", { c, s -> c == 7 && s == 12 }),
+    COOKING("Fleisch & Fisch", { c, s -> c == 7 && s == 8 }),
+    GEAR("Ausrüstung", { c, _ -> c == 2 || c == 4 }),
+    CONSUMABLE("Verbrauchbar", { c, _ -> c == 0 }),
+    RECIPE("Rezepte", { c, _ -> c == 9 }),
+    OTHER("Sonstiges", { c, s -> c !in listOf(0, 2, 4, 9) && !(c == 7 && s in listOf(5, 6, 7, 8, 9, 10, 12)) }),
+}
+
 @Composable
 fun MarketScreen(onAddAlert: (Int) -> Unit, onAddWatch: (Int) -> Unit, onOpenSettings: () -> Unit) {
     val context = LocalContext.current
@@ -73,6 +90,8 @@ fun MarketScreen(onAddAlert: (Int) -> Unit, onAddWatch: (Int) -> Unit, onOpenSet
     var query by rememberSaveable { mutableStateOf("") }
     var sort by rememberSaveable { mutableStateOf(Sort.PRICE) }
     var selected by remember { mutableStateOf<MarketItem?>(null) }
+    val category = Category.entries.firstOrNull { it.name == AppModel.marketCategory } ?: Category.ALL
+    val favorites = synchronized(store) { store.favorites.toSet() }
 
     LaunchedEffect(house) { AppModel.loadMarket(context, force = false) }
 
@@ -92,9 +111,14 @@ fun MarketScreen(onAddAlert: (Int) -> Unit, onAddWatch: (Int) -> Unit, onOpenSet
 
     val itemsVersion = AppModel.itemsVersion
     val market = AppModel.market
-    val list = remember(market, query, sort, itemsVersion) {
+    val list = remember(market, query, sort, itemsVersion, category, favorites) {
         val q = query.trim()
-        val filtered = if (q.isEmpty()) market else market.filter {
+        val inCategory = when (category) {
+            Category.ALL -> market
+            Category.FAV -> market.filter { it.item in favorites }
+            else -> market.filter { m -> ItemDb[m.item]?.let { category.test(it.cls, it.sub) } ?: false }
+        }
+        val filtered = if (q.isEmpty()) inCategory else inCategory.filter {
             ItemDb.name(it.item).contains(q, ignoreCase = true) || it.item.toString() == q
         }
         when (sort) {
@@ -124,6 +148,12 @@ fun MarketScreen(onAddAlert: (Int) -> Unit, onAddWatch: (Int) -> Unit, onOpenSet
                 unfocusedIndicatorColor = MaterialTheme.colorScheme.outlineVariant,
             ),
         )
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Category.entries.forEach { c ->
+                FilterChip(selected = category == c, onClick = { AppModel.marketCategory = c.name }, label = { Text(c.label) })
+            }
+        }
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Sortieren:", style = MaterialTheme.typography.labelMedium, color = Muted)
@@ -162,24 +192,21 @@ fun MarketScreen(onAddAlert: (Int) -> Unit, onAddWatch: (Int) -> Unit, onOpenSet
         }
         LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
             items(list, key = { it.item }) { m ->
-                MarketRow(m) { selected = m }
+                MarketRow(m, m.item in favorites, AppModel.typical[m.item]) { selected = m }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(start = 72.dp))
             }
         }
     }
 
     selected?.let { m ->
-        val sheetState = rememberModalBottomSheetState()
-        ModalBottomSheet(onDismissRequest = { selected = null }, sheetState = sheetState) {
-            ItemSheet(m,
-                onAlert = { selected = null; onAddAlert(m.item) },
-                onWatch = { selected = null; onAddWatch(m.item) })
-        }
+        ItemDetailSheet(m.item, m, onDismiss = { selected = null },
+            onAlert = { selected = null; onAddAlert(m.item) },
+            onWatch = { selected = null; onAddWatch(m.item) })
     }
 }
 
 @Composable
-private fun MarketRow(m: MarketItem, onClick: () -> Unit) {
+fun MarketRow(m: MarketItem, favorite: Boolean, typical: Double?, onClick: () -> Unit) {
     val info = ItemDb[m.item]
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
@@ -188,10 +215,18 @@ private fun MarketRow(m: MarketItem, onClick: () -> Unit) {
         ItemIcon(m.item)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(info?.name ?: "Item ${m.item}", color = qualityColor(info?.quality), fontWeight = FontWeight.Medium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${m.qty} Stück · ${m.count} ${if (m.count == 1) "Angebot" else "Angebote"}",
-                style = MaterialTheme.typography.bodySmall, color = Muted)
+            Text((if (favorite) "★ " else "") + (info?.name ?: "Item ${m.item}"), color = qualityColor(info?.quality),
+                fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val trend = if (typical != null && typical > 0) {
+                val d = (m.minUnit - typical) / typical * 100
+                when {
+                    d <= -10 -> " · ▼ %.0f %%".format(-d)
+                    d >= 10 -> " · ▲ %.0f %%".format(d)
+                    else -> ""
+                }
+            } else ""
+            Text("${m.qty} Stück · ${m.count} ${if (m.count == 1) "Angebot" else "Angebote"}$trend",
+                style = MaterialTheme.typography.bodySmall, color = if (trend.contains("▼")) Positive else Muted)
         }
         Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End) {
@@ -201,34 +236,3 @@ private fun MarketRow(m: MarketItem, onClick: () -> Unit) {
     }
 }
 
-@Composable
-private fun ItemSheet(m: MarketItem, onAlert: () -> Unit, onWatch: () -> Unit) {
-    val info = ItemDb[m.item]
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ItemIcon(m.item, 56.dp)
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Text(info?.name ?: "Item ${m.item}", style = MaterialTheme.typography.titleLarge,
-                    color = qualityColor(info?.quality))
-                Text("${m.qty} Stück in ${m.count} Angeboten · Item-ID ${m.item}",
-                    style = MaterialTheme.typography.bodySmall, color = Muted)
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Text("Günstigste Angebote (pro Stück)", style = MaterialTheme.typography.titleSmall, color = Muted)
-        Spacer(Modifier.height(6.dp))
-        m.offers.forEach { o ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                MoneyText(o.unit, MaterialTheme.typography.bodyLarge)
-                Spacer(Modifier.weight(1f))
-                Text("${o.qty} Stück", color = Muted)
-            }
-        }
-        Spacer(Modifier.height(18.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = onAlert, modifier = Modifier.weight(1f)) { Text("Preis-Alarm") }
-            FilledTonalButton(onClick = onWatch, modifier = Modifier.weight(1f)) { Text("Meine Auktion") }
-        }
-    }
-}

@@ -17,8 +17,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.IconButton
+import androidx.activity.compose.BackHandler
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -40,6 +44,13 @@ import androidx.compose.ui.text.font.FontWeight
 import ch.auctionalarm.app.ui.AddAlertDialog
 import ch.auctionalarm.app.ui.AddWatchDialog
 import ch.auctionalarm.app.ui.AlertsScreen
+import ch.auctionalarm.app.ui.Category
+import ch.auctionalarm.app.ui.CompareScreen
+import ch.auctionalarm.app.ui.CraftScreen
+import ch.auctionalarm.app.ui.DealsScreen
+import ch.auctionalarm.app.ui.MoreMenu
+import ch.auctionalarm.app.ui.MorePage
+import ch.auctionalarm.app.ui.ProfitScreen
 import ch.auctionalarm.app.ui.AuctionTheme
 import ch.auctionalarm.app.ui.Gold
 import ch.auctionalarm.app.ui.ItemPickerDialog
@@ -49,9 +60,10 @@ import ch.auctionalarm.app.ui.WatchesScreen
 
 private enum class Tab(val title: String, val icon: ImageVector) {
     MARKET("Markt", Icons.Default.ShoppingCart),
+    DEALS("Deals", Icons.Default.Star),
     WATCHES("Meine Auktionen", Icons.AutoMirrored.Filled.List),
     ALERTS("Alarme", Icons.Default.Notifications),
-    SETTINGS("Einstellungen", Icons.Default.Settings),
+    MORE("Mehr", Icons.Default.Menu),
 }
 
 class MainActivity : ComponentActivity() {
@@ -70,7 +82,7 @@ class MainActivity : ComponentActivity() {
         }
         CheckWorker.schedule(this)
         val firstStart = Store.get(this).settings.clientId.isBlank()
-        setContent { AuctionTheme { App(if (firstStart) Tab.SETTINGS else Tab.MARKET) } }
+        setContent { AuctionTheme { App(firstStart) } }
     }
 
     override fun onStop() {
@@ -80,8 +92,16 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun App(start: Tab) {
-    var tab by rememberSaveable { mutableStateOf(start) }
+private fun App(firstStart: Boolean) {
+    var tab by rememberSaveable { mutableStateOf(if (firstStart) Tab.MORE else Tab.MARKET) }
+    var page by rememberSaveable { mutableStateOf(if (firstStart) MorePage.SETTINGS else MorePage.MENU) }
+    BackHandler(enabled = tab == Tab.MORE && page != MorePage.MENU) { page = MorePage.MENU }
+    BackHandler(enabled = tab != Tab.MARKET && !(tab == Tab.MORE && page != MorePage.MENU)) { tab = Tab.MARKET }
+    val title = when {
+        tab == Tab.MARKET -> "AuctionAlarm"
+        tab == Tab.MORE -> page.title
+        else -> tab.title
+    }
     var picker by rememberSaveable { mutableStateOf<String?>(null) }   // "watch" or "alert"
     var addWatch by rememberSaveable { mutableStateOf<Int?>(null) }
     var addAlert by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -89,8 +109,13 @@ private fun App(start: Tab) {
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
-                title = { Text(if (tab == Tab.MARKET) "AuctionAlarm" else tab.title, fontWeight = FontWeight.SemiBold,
+                title = { Text(title, fontWeight = FontWeight.SemiBold,
                     color = if (tab == Tab.MARKET) Gold else MaterialTheme.colorScheme.onSurface) },
+                navigationIcon = {
+                    if (tab == Tab.MORE && page != MorePage.MENU) {
+                        IconButton(onClick = { page = MorePage.MENU }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Zurück") }
+                    }
+                },
                 colors = TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor = MaterialTheme.colorScheme.background),
             )
         },
@@ -99,7 +124,7 @@ private fun App(start: Tab) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,
-                        onClick = { tab = t },
+                        onClick = { if (tab == t && t == Tab.MORE) page = MorePage.MENU; tab = t },
                         icon = { Icon(t.icon, contentDescription = t.title) },
                         label = { Text(if (t == Tab.WATCHES) "Auktionen" else t.title) },
                     )
@@ -119,11 +144,20 @@ private fun App(start: Tab) {
                 Tab.MARKET -> MarketScreen(
                     onAddAlert = { addAlert = it },
                     onAddWatch = { addWatch = it },
-                    onOpenSettings = { tab = Tab.SETTINGS },
+                    onOpenSettings = { tab = Tab.MORE; page = MorePage.SETTINGS },
                 )
-                Tab.WATCHES -> WatchesScreen()
+                Tab.DEALS -> DealsScreen(onAddAlert = { addAlert = it }, onAddWatch = { addWatch = it })
+                Tab.WATCHES -> WatchesScreen(onOpenProfit = { tab = Tab.MORE; page = MorePage.PROFIT })
                 Tab.ALERTS -> AlertsScreen()
-                Tab.SETTINGS -> SettingsScreen()
+                Tab.MORE -> when (page) {
+                    MorePage.MENU -> MoreMenu(open = { page = it }, openLeather = {
+                        AppModel.marketCategory = Category.LEATHER.name; tab = Tab.MARKET
+                    })
+                    MorePage.PROFIT -> ProfitScreen()
+                    MorePage.CRAFT -> CraftScreen()
+                    MorePage.COMPARE -> CompareScreen()
+                    MorePage.SETTINGS -> SettingsScreen()
+                }
             }
         }
     }

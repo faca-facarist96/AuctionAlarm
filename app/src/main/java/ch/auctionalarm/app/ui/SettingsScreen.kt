@@ -59,6 +59,9 @@ fun SettingsScreen() {
     var clientId by remember { mutableStateOf(s.clientId) }
     var secret by remember { mutableStateOf(s.clientSecret) }
     var wifi by remember { mutableStateOf(s.wifiOnly) }
+    var cut by remember { mutableStateOf("%.1f".format(s.cutPercent).removeSuffix(".0").removeSuffix(",0")) }
+    var deal by remember { mutableStateOf(s.dealPercent.toString()) }
+    var undercut by remember { mutableStateOf(s.undercutAlerts) }
     var houses by remember { mutableStateOf(s.houses.toList()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -100,11 +103,25 @@ fun SettingsScreen() {
                     Text("Nur im WLAN prüfen", modifier = Modifier.weight(1f))
                     Switch(checked = wifi, onCheckedChange = { wifi = it })
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Melden, wenn ich unterboten werde", modifier = Modifier.weight(1f))
+                    Switch(checked = undercut, onCheckedChange = { undercut = it })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(cut, { cut = it }, label = { Text("AH-Gebühr %") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.weight(1f))
+                    OutlinedTextField(deal, { deal = it.filter(Char::isDigit) }, label = { Text("Schnäppchen ab %") },
+                        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f))
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button(enabled = !busy, onClick = {
                         val changed = clientId != s.clientId || secret != s.clientSecret
                         synchronized(store) {
                             s.clientId = clientId; s.clientSecret = secret; s.wifiOnly = wifi
+                            s.cutPercent = cut.replace(",", ".").toDoubleOrNull()?.coerceIn(0.0, 50.0) ?: s.cutPercent
+                            s.dealPercent = deal.toIntOrNull()?.coerceIn(5, 90) ?: s.dealPercent
+                            s.undercutAlerts = undercut
                             if (changed) { s.token = ""; s.tokenExp = 0 }
                             store.save()
                         }

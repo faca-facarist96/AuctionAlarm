@@ -171,13 +171,13 @@ class Api(private val store: Store) {
         return Pair(true, lastModified)
     }
 
-    /** Name, quality and media id of an item. */
+    /** Name, quality, vendor prices and class of an item. */
     fun itemInfo(id: Int): ItemInfo? {
         val conn = open("/data/wow/item/$id", "static")
         val code = conn.responseCode
         if (code == 404) {
             conn.disconnect()
-            return ItemInfo("Item $id", "COMMON", null)
+            return ItemInfo("Item $id", "COMMON", null, 0, 0, -1, -1)
         }
         if (code != 200) {
             conn.disconnect()
@@ -185,8 +185,19 @@ class Api(private val store: Store) {
         }
         val o = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         val quality = o.optJSONObject("quality")?.optString("type") ?: "COMMON"
-        return ItemInfo(nameOf(o.opt("name")) ?: "Item $id", quality, null)
+        val sell = o.optLong("sell_price",
+            o.optJSONObject("preview_item")?.optJSONObject("sell_price")?.optLong("value", 0) ?: 0)
+        return ItemInfo(
+            nameOf(o.opt("name")) ?: "Item $id", quality, null,
+            sell = maxOf(sell, 0),
+            buy = maxOf(o.optLong("purchase_price", 0), 0),
+            cls = o.optJSONObject("item_class")?.optInt("id", -1) ?: -1,
+            sub = o.optJSONObject("item_subclass")?.optInt("id", -1) ?: -1,
+        )
     }
+
+    /** Generic GET for small JSON documents (static namespace). */
+    fun staticJson(path: String): JSONObject = getJson(path, "static")
 
     /** Icon URL of an item, or "" if it has none. */
     fun itemIcon(id: Int): String {

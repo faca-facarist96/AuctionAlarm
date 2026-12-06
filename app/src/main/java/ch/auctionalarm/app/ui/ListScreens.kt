@@ -1,5 +1,6 @@
 package ch.auctionalarm.app.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -70,19 +71,54 @@ private fun ItemCard(itemId: Int, onDelete: () -> Unit, dim: Boolean = false, co
 }
 
 @Composable
-fun WatchesScreen() {
+fun ProfitSummary(onOpen: () -> Unit) {
+    val context = LocalContext.current
+    val store = Store.get(context)
+    @Suppress("UNUSED_VARIABLE") val v = AppModel.storeVersion
+    val cut = store.settings.cutPercent
+    val now = ch.auctionalarm.app.Api.now()
+    val sales = synchronized(store) { store.sales.toList() }
+    val dayStart = java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0)
+    }.timeInMillis / 1000
+    val today = sales.filter { it.time >= dayStart }.sumOf { it.net(cut) }
+    val week = sales.filter { it.time >= now - 7 * 86400 }.sumOf { it.net(cut) }
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).clickable(onClick = onOpen),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)),
+    ) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Heute eingenommen", style = MaterialTheme.typography.labelSmall, color = Muted)
+                MoneyText(today, MaterialTheme.typography.titleMedium)
+            }
+            Column(Modifier.weight(1f)) {
+                Text("Letzte 7 Tage", style = MaterialTheme.typography.labelSmall, color = Muted)
+                MoneyText(week, MaterialTheme.typography.titleMedium)
+            }
+            Text("Details ›", color = Gold, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
+fun WatchesScreen(onOpenProfit: () -> Unit) {
     val context = LocalContext.current
     val store = Store.get(context)
     @Suppress("UNUSED_VARIABLE") val v = AppModel.storeVersion + AppModel.itemsVersion
     val watches = synchronized(store) { store.watches.sortedWith(compareBy<Watch>({ !it.active }, { -it.added })) }
 
     if (watches.isEmpty()) {
-        EmptyHint("Noch keine Auktionen",
+        Column {
+            ProfitSummary(onOpenProfit)
+            EmptyHint("Noch keine Auktionen",
             "Trag mit + ein, was du ins Auktionshaus gestellt hast – oder tippe im Markt auf ein Item. " +
                 "Die App meldet sich, sobald es verkauft ist.")
+        }
         return
     }
     LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
+        item { ProfitSummary(onOpenProfit) }
         items(watches, key = { it.id }) { w ->
             ItemCard(w.item, dim = !w.active, onDelete = {
                 synchronized(store) { store.watches.remove(w); store.save() }
@@ -102,6 +138,18 @@ fun WatchesScreen() {
                             (if (w.expires > 0) " · bis ${fmt.format(Date(w.expires * 1000))}" else "")) to Color(0xFFBFD7FF)
                 }
                 Text(label, color = color, style = MaterialTheme.typography.bodySmall)
+                if (w.active && w.undercut >= 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("⚠ Unterboten: ab ", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                        MoneyText(w.undercut, MaterialTheme.typography.bodySmall, bold = false)
+                    }
+                }
+                if (w.buyUnit > 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Gekauft für ", color = Muted, style = MaterialTheme.typography.bodySmall)
+                        MoneyText(w.buyUnit, MaterialTheme.typography.bodySmall, bold = false)
+                    }
+                }
             }
         }
         if (watches.any { !it.active }) {

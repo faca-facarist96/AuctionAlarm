@@ -19,6 +19,8 @@ class Watch(
     var lastTimeLeft: String = "",
     var status: String = "",    // "", sold, expired, maybe, unmatched
     var finished: Long = 0,
+    var buyUnit: Double = 0.0,  // what I paid per unit (flipping), 0 = unknown
+    var undercut: Double = -1.0, // cheapest competing price already reported, -1 = none
 ) {
     val active get() = status.isEmpty()
 
@@ -26,6 +28,7 @@ class Watch(
         put("id", id); put("item", item); put("name", name); put("qty", qty); put("unit", unit)
         put("expires", expires); put("added", added); put("apiId", apiId); put("lastQty", lastQty)
         put("lastTimeLeft", lastTimeLeft); put("status", status); put("finished", finished)
+        put("buyUnit", buyUnit); put("undercut", undercut)
     }
 
     companion object {
@@ -33,6 +36,7 @@ class Watch(
             o.getLong("id"), o.getInt("item"), o.getString("name"), o.getInt("qty"), o.getDouble("unit"),
             o.optLong("expires"), o.optLong("added"), o.optLong("apiId"), o.optInt("lastQty", o.getInt("qty")),
             o.optString("lastTimeLeft"), o.optString("status"), o.optLong("finished"),
+            o.optDouble("buyUnit", 0.0), o.optDouble("undercut", -1.0),
         )
     }
 }
@@ -57,6 +61,23 @@ class PriceAlert(
             o.getLong("id"), o.getInt("item"), o.getString("name"), o.getDouble("maxUnit"),
             o.optDouble("lowest", -1.0), o.optInt("lowestQty"), o.optLong("notifiedAuction"),
         )
+    }
+}
+
+/** A recorded sale (from "Meine Auktionen"). Prices are copper per unit. */
+class Sale(val item: Int, val name: String, val qty: Int, val unit: Double, val buyUnit: Double, val time: Long, val sure: Boolean) {
+    fun gross() = unit * qty
+    fun net(cutPercent: Double) = gross() * (1 - cutPercent / 100.0)
+    fun profit(cutPercent: Double) = net(cutPercent) - buyUnit * qty
+
+    fun toJson() = JSONObject().apply {
+        put("item", item); put("name", name); put("qty", qty); put("unit", unit); put("buyUnit", buyUnit)
+        put("time", time); put("sure", sure)
+    }
+
+    companion object {
+        fun from(o: JSONObject) = Sale(o.getInt("item"), o.getString("name"), o.getInt("qty"), o.getDouble("unit"),
+            o.optDouble("buyUnit", 0.0), o.getLong("time"), o.optBoolean("sure", true))
     }
 }
 
@@ -85,6 +106,11 @@ class Settings {
     var lastResult = ""
     var houses = linkedMapOf<Long, String>()
     var housesLoaded = 0L
+    var compareHouse = 0L
+    var cutPercent = 5.0
+    var undercutAlerts = true
+    var dealPercent = 30
+    var widgetText = ""
 }
 
 /** All app data in one JSON file. Every access goes through synchronized(store). */
@@ -93,6 +119,8 @@ class Store private constructor(private val file: File) {
     val watches = mutableListOf<Watch>()
     val alerts = mutableListOf<PriceAlert>()
     val cache = mutableMapOf<String, CacheEntry>()
+    val favorites = mutableSetOf<Int>()
+    val sales = mutableListOf<Sale>()
     private var nextId = 1L
 
     fun newId() = nextId++
@@ -116,6 +144,11 @@ class Store private constructor(private val file: File) {
             settings.lastCheck = s.optLong("lastCheck")
             settings.lastResult = s.optString("lastResult")
             settings.housesLoaded = s.optLong("housesLoaded")
+            settings.compareHouse = s.optLong("compareHouse")
+            settings.cutPercent = s.optDouble("cutPercent", 5.0)
+            settings.undercutAlerts = s.optBoolean("undercutAlerts", true)
+            settings.dealPercent = s.optInt("dealPercent", 30)
+            settings.widgetText = s.optString("widgetText")
             s.optJSONObject("houses")?.let { h ->
                 for (k in h.keys()) settings.houses[k.toLong()] = h.getString(k)
             }
@@ -124,6 +157,10 @@ class Store private constructor(private val file: File) {
         o.optJSONArray("watches")?.let { a -> for (i in 0 until a.length()) watches.add(Watch.from(a.getJSONObject(i))) }
         alerts.clear()
         o.optJSONArray("alerts")?.let { a -> for (i in 0 until a.length()) alerts.add(PriceAlert.from(a.getJSONObject(i))) }
+        favorites.clear()
+        o.optJSONArray("favorites")?.let { a -> for (i in 0 until a.length()) favorites.add(a.getInt(i)) }
+        sales.clear()
+        o.optJSONArray("sales")?.let { a -> for (i in 0 until a.length()) sales.add(Sale.from(a.getJSONObject(i))) }
         cache.clear()
         o.optJSONObject("cache")?.let { c ->
             for (k in c.keys()) {
@@ -148,10 +185,15 @@ class Store private constructor(private val file: File) {
             put("token", settings.token); put("tokenExp", settings.tokenExp)
             put("lastCheck", settings.lastCheck); put("lastResult", settings.lastResult)
             put("housesLoaded", settings.housesLoaded)
+            put("compareHouse", settings.compareHouse); put("cutPercent", settings.cutPercent)
+            put("undercutAlerts", settings.undercutAlerts); put("dealPercent", settings.dealPercent)
+            put("widgetText", settings.widgetText)
             put("houses", JSONObject().apply { settings.houses.forEach { (k, v) -> put(k.toString(), v) } })
         })
         o.put("watches", JSONArray().apply { watches.forEach { put(it.toJson()) } })
         o.put("alerts", JSONArray().apply { alerts.forEach { put(it.toJson()) } })
+        o.put("favorites", JSONArray().apply { favorites.forEach { put(it) } })
+        o.put("sales", JSONArray().apply { sales.takeLast(2000).forEach { put(it.toJson()) } })
         o.put("cache", JSONObject().apply {
             cache.forEach { (k, e) ->
                 put(k, JSONObject().apply {

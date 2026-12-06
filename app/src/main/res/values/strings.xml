@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">AuctionAlarm</string>
+    <string name="widget_desc">Heutige Verkäufe und Preise deiner Favoriten</string>
 </resources>

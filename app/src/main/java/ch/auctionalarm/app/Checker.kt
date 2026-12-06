@@ -20,6 +20,7 @@ object Checker {
 
     private fun check(context: Context): String {
         val store = Store.get(context)
+        ItemDb.init(context)
         val api = Api(store)
         val now = Api.now()
         val events = mutableListOf<Event>()
@@ -27,7 +28,8 @@ object Checker {
         val (active, alerts, house) = synchronized(store) {
             Triple(store.watches.filter { it.active }, store.alerts.toList(), store.settings.house)
         }
-        if (active.isEmpty() && alerts.isEmpty()) {
+        val favorites = synchronized(store) { store.favorites.toSet() }
+        if (active.isEmpty() && alerts.isEmpty() && (favorites.isEmpty() || house == 0L)) {
             return finish(store, "Nichts zu prüfen.", events, context)
         }
 
@@ -51,7 +53,7 @@ object Checker {
             houses.addAll(all)
         }
 
-        val wanted = (active.map { it.item } + alerts.map { it.item }).toSet()
+        val wanted = (active.map { it.item } + alerts.map { it.item } + favorites).toSet()
         val snapshots = mutableMapOf<Long, List<Listing>>()
         for (h in houses) snapshots[h] = fetchHouse(api, store, h, wanted)
 
@@ -66,13 +68,30 @@ object Checker {
                         if (cur.qty < w.lastQty) {
                             val sold = w.lastQty - cur.qty
                             events.add(Event("Teilverkauf: ${w.name}", "${w.name} ×$sold – ${Money.format(w.unit * sold)}", true))
+                            store.sales.add(Sale(w.item, w.name, sold, w.unit, w.buyUnit, now, true))
                         }
                         w.lastQty = cur.qty
                         w.lastTimeLeft = cur.timeLeft
+                        // undercut: someone else offers the same item cheaper
+                        val rival = snap.filter { it.item == w.item && it.id != w.apiId && it.unit < w.unit - 0.5 }
+                            .minByOrNull { it.unit }
+                        if (rival == null) {
+                            w.undercut = -1.0
+                        } else if (w.undercut < 0 || rival.unit < w.undercut - 0.5) {
+                            w.undercut = rival.unit
+                            if (store.settings.undercutAlerts) {
+                                events.add(Event("Unterboten: ${w.name}",
+                                    "${w.name}: jemand bietet ${rival.qty} Stück für ${Money.format(rival.unit)} an (du: ${Money.format(w.unit)})",
+                                    false))
+                            }
+                        }
                         continue
                     }
                     w.status = verdict(w, now)
                     w.finished = now
+                    if (w.status == "sold" || w.status == "maybe") {
+                        store.sales.add(Sale(w.item, w.name, w.lastQty, w.unit, w.buyUnit, now, w.status == "sold"))
+                    }
                     val line = "${w.name} ×${w.lastQty} – ${Money.format(w.unit * w.lastQty)}"
                     when (w.status) {
                         "sold" -> events.add(Event("Verkauft: ${w.name}", line, true))
@@ -126,6 +145,14 @@ object Checker {
             }
         }
 
+        // price history for the items fetched in the chosen house
+        val chosenHouse = synchronized(store) { store.settings.house }
+        snapshots[chosenHouse]?.let { snap ->
+            val rows = snap.groupBy { it.item }.map { (item, ls) -> Triple(item, ls.minOf { it.unit }, ls.sumOf { it.qty }) }
+            try { History.get(context).record(chosenHouse, now, rows) } catch (e: Exception) { }
+            synchronized(store) { store.settings.widgetText = widgetText(store, snap, now) }
+        }
+
         val sold = events.count { it.sale }
         val msg = if (sold > 0) "$sold Verkauf/Verkäufe gemeldet." else "Keine neuen Verkäufe."
         return finish(store, msg, events, context)
@@ -138,7 +165,27 @@ object Checker {
             store.save()
         }
         Notifier.send(context, events)
+        AuctionWidget.updateAll(context)
         return msg
+    }
+
+    /** Text for the home-screen widget: today's sales and favourite prices. */
+    private fun widgetText(store: Store, snap: List<Listing>, now: Long): String {
+        val dayStart = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0)
+        }.timeInMillis / 1000
+        val today = store.sales.filter { it.time >= dayStart }
+        val sb = StringBuilder()
+        sb.append("Heute verkauft: ").append(Money.format(today.sumOf { it.net(store.settings.cutPercent) }))
+            .append(" (").append(today.size).append(")")
+        val byItem = snap.groupBy { it.item }
+        for (fav in store.favorites.take(6)) {
+            val min = byItem[fav]?.minOf { it.unit }
+            val name = store.watches.firstOrNull { it.item == fav }?.name
+                ?: store.alerts.firstOrNull { it.item == fav }?.name ?: ItemDb.name(fav)
+            sb.append("\n").append(name).append(": ").append(if (min != null) Money.format(min) else "–")
+        }
+        return sb.toString()
     }
 
     fun recordError(context: Context, e: Exception) {

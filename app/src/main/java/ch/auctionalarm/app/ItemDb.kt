@@ -12,7 +12,17 @@ import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
-class ItemInfo(val name: String, val quality: String, @Volatile var icon: String?)
+class ItemInfo(
+    val name: String,
+    val quality: String,
+    @Volatile var icon: String?,
+    val sell: Long = -1,     // vendor pays (copper), -1 = not loaded yet
+    val buy: Long = 0,       // vendor sells for (copper), 0 = not sold by vendors
+    val cls: Int = -1,       // item class (7 = trade goods, 2 = weapon, 4 = armor, ...)
+    val sub: Int = -1,       // item subclass
+) {
+    val complete get() = sell >= 0
+}
 
 /** Item names, qualities and icon URLs, cached on the phone (they never change). */
 object ItemDb {
@@ -31,7 +41,8 @@ object ItemDb {
             for (k in o.keys()) {
                 val e = o.getJSONObject(k)
                 items[k.toInt()] = ItemInfo(e.getString("n"), e.optString("q", "COMMON"),
-                    if (e.has("i")) e.getString("i") else null)
+                    if (e.has("i")) e.getString("i") else null,
+                    e.optLong("s", -1), e.optLong("b", 0), e.optInt("c", -1), e.optInt("u", -1))
             }
         } catch (e: Exception) {
             // start fresh
@@ -53,6 +64,7 @@ object ItemDb {
             o.put(id.toString(), JSONObject().apply {
                 put("n", info.name); put("q", info.quality)
                 info.icon?.let { put("i", it) }
+                if (info.sell >= 0) { put("s", info.sell); put("b", info.buy); put("c", info.cls); put("u", info.sub) }
             })
         }
         val tmp = File(f.path + ".tmp")
@@ -64,7 +76,7 @@ object ItemDb {
     /** Loads names for all [ids] that are not known yet. */
     suspend fun loadNames(api: Api, ids: Collection<Int>, onProgress: suspend (done: Int, total: Int) -> Unit) =
         withContext(Dispatchers.IO) {
-            val missing = ids.distinct().filter { !items.containsKey(it) }
+            val missing = ids.distinct().filter { items[it]?.complete != true }
             if (missing.isEmpty()) return@withContext
             val gate = Semaphore(8)
             var done = 0
@@ -74,7 +86,11 @@ object ItemDb {
                         async {
                             gate.withPermit {
                                 try {
-                                    api.itemInfo(id)?.let { items[id] = it; dirty = true }
+                                    api.itemInfo(id)?.let { info ->
+                                        info.icon = items[id]?.icon
+                                        items[id] = info
+                                        dirty = true
+                                    }
                                 } catch (e: Exception) {
                                     // try again next time
                                 }
