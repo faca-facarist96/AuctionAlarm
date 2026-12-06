@@ -81,8 +81,17 @@ object Market {
             val previous = old?.optJSONObject(key)
             val ims = previous?.optString("lastModified")?.ifEmpty { null }
             val acc = HashMap<Int, Acc>()
+            val recs = ArrayList<Analysis.Rec>()
             val (changed, lastModified) = api.streamAuctions(path, ims) { l ->
                 acc.getOrPut(l.item) { Acc() }.add(l)
+                recs.add(Analysis.Rec(l.id, l.item, l.qty, l.unit, Analysis.timeLeftCode(l.timeLeft)))
+            }
+            if (changed) {
+                try {
+                    Analysis.process(context, house, key, recs, Api.now())
+                } catch (e: Exception) {
+                    // analysis is optional
+                }
             }
             if (changed) anyChanged = true
             val part = if (!changed && previous != null) {

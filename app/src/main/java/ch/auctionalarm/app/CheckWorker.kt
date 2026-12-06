@@ -67,6 +67,10 @@ class MarketWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 val parts = mutableListOf("${items.size} Items im Angebot")
                 if (typical.isNotEmpty()) parts.add("$deals Schnäppchen")
                 if (vendor > 0) parts.add("$vendor unter Händlerpreis")
+                val lastHour = history.sales(house, time - 2 * 3600L).items
+                lastHour.maxByOrNull { it.value.value }?.takeIf { it.value.value > 0 }?.let { (item, s) ->
+                    parts.add("Bestseller: ${ItemDb.name(item)} (${s.sold}×)")
+                }
                 Notifier.market(applicationContext, "Auktionshaus aktualisiert ($clock)", parts.joinToString(" · "))
             }
             Result.success()

@@ -12,13 +12,65 @@ class PricePoint(val time: Long, val min: Double, val qty: Int)
  * quantity on offer). Kept for 30 days.
  */
 class History private constructor(context: Context) :
-    SQLiteOpenHelper(context.applicationContext, "history.db", null, 1) {
+    SQLiteOpenHelper(context.applicationContext, "history.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE h (house INTEGER, item INTEGER, t INTEGER, min REAL, qty INTEGER, PRIMARY KEY (house, item, t))")
+        createSales(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    private fun createSales(db: SQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS s (house INTEGER, item INTEGER, t INTEGER, sold INTEGER, value REAL, listed INTEGER, PRIMARY KEY (house, item, t))")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createSales(db)
+    }
+
+    /** Estimated sales of one snapshot step (see [Analysis]). */
+    fun recordSales(house: Long, time: Long, rows: Map<Int, Analysis.ItemSales>) {
+        val hour = time / 3600 * 3600
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val st = db.compileStatement("INSERT OR REPLACE INTO s (house, item, t, sold, value, listed) VALUES (?, ?, ?, ?, ?, ?)")
+            for ((item, r) in rows) {
+                st.bindLong(1, house); st.bindLong(2, item.toLong()); st.bindLong(3, hour)
+                st.bindLong(4, r.sold.toLong()); st.bindDouble(5, r.value); st.bindLong(6, r.listed.toLong())
+                st.executeInsert()
+                st.clearBindings()
+            }
+            // remember that this hour was measured even if nothing sold
+            st.bindLong(1, house); st.bindLong(2, 0); st.bindLong(3, hour)
+            st.bindLong(4, 0); st.bindDouble(5, 0.0); st.bindLong(6, 0)
+            st.executeInsert()
+            db.delete("s", "t < ?", arrayOf((Api.now() - 30L * 86400).toString()))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    class SalesSummary(val items: Map<Int, Analysis.ItemSales>, val hours: Int, val perHour: List<Pair<Long, Double>>)
+
+    fun sales(house: Long, since: Long): SalesSummary {
+        val db = readableDatabase
+        val items = HashMap<Int, Analysis.ItemSales>()
+        db.rawQuery(
+            "SELECT item, SUM(sold), SUM(value), SUM(listed) FROM s WHERE house = ? AND t >= ? AND item != 0 GROUP BY item",
+            arrayOf(house.toString(), since.toString()),
+        ).use { c ->
+            while (c.moveToNext()) items[c.getInt(0)] = Analysis.ItemSales(c.getInt(1), c.getDouble(2), c.getInt(3))
+        }
+        val perHour = mutableListOf<Pair<Long, Double>>()
+        db.rawQuery(
+            "SELECT t, SUM(value) FROM s WHERE house = ? AND t >= ? GROUP BY t ORDER BY t",
+            arrayOf(house.toString(), since.toString()),
+        ).use { c ->
+            while (c.moveToNext()) perHour.add(c.getLong(0) to c.getDouble(1))
+        }
+        return SalesSummary(items, perHour.size, perHour)
+    }
 
     /** Records one snapshot; [time] is rounded down to the hour. */
     fun record(house: Long, time: Long, rows: Collection<Triple<Int, Double, Int>>) {

@@ -19,7 +19,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.IconButton
 import androidx.activity.compose.BackHandler
@@ -47,7 +47,7 @@ import ch.auctionalarm.app.ui.AlertsScreen
 import ch.auctionalarm.app.ui.Category
 import ch.auctionalarm.app.ui.CompareScreen
 import ch.auctionalarm.app.ui.CraftScreen
-import ch.auctionalarm.app.ui.DealsScreen
+import ch.auctionalarm.app.ui.AnalysisScreen
 import ch.auctionalarm.app.ui.MoreMenu
 import ch.auctionalarm.app.ui.MorePage
 import ch.auctionalarm.app.ui.ProfitScreen
@@ -60,7 +60,7 @@ import ch.auctionalarm.app.ui.WatchesScreen
 
 private enum class Tab(val title: String, val icon: ImageVector) {
     MARKET("Markt", Icons.Default.ShoppingCart),
-    DEALS("Deals", Icons.Default.Star),
+    ANALYSIS("Analyse", Icons.Default.Info),
     WATCHES("Meine Auktionen", Icons.AutoMirrored.Filled.List),
     ALERTS("Alarme", Icons.Default.Notifications),
     MORE("Mehr", Icons.Default.Menu),
@@ -147,7 +147,7 @@ private fun App(firstStart: Boolean) {
                     onAddWatch = { addWatch = it },
                     onOpenSettings = { tab = Tab.MORE; page = MorePage.SETTINGS },
                 )
-                Tab.DEALS -> DealsScreen(onAddAlert = { addAlert = it }, onAddWatch = { addWatch = it })
+                Tab.ANALYSIS -> AnalysisScreen(onAddAlert = { addAlert = it }, onAddWatch = { addWatch = it })
                 Tab.WATCHES -> WatchesScreen(onOpenProfit = { tab = Tab.MORE; page = MorePage.PROFIT })
                 Tab.ALERTS -> AlertsScreen()
                 Tab.MORE -> when (page) {
