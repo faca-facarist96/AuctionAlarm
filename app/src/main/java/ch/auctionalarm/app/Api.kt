@@ -100,8 +100,10 @@ class Api(private val store: Store) {
     fun searchItems(query: String): List<ItemHit> {
         val q = query.trim()
         q.toIntOrNull()?.let { id ->
-            val o = getJson("/data/wow/item/$id", "static")
-            return listOf(ItemHit(id, nameOf(o.opt("name")) ?: "Item $id"))
+            // Some items are missing from Blizzard's Forever item database (404) but are
+            // still traded; the ID alone is enough for prices and alarms.
+            val info = try { itemInfo(id) } catch (e: Exception) { null }
+            return listOf(ItemHit(id, info?.name ?: "Item $id"))
         }
         val enc = URLEncoder.encode(q, "UTF-8")
         val o = getJson("/data/wow/search/item", "static", "&name.${s.locale}=$enc&orderby=id&_pageSize=50")

@@ -75,7 +75,11 @@ fun ItemPickerDialog(title: String, onPick: (Int) -> Unit, onDismiss: () -> Unit
                 .map { ItemHit(it.key, it.value.name) }
         }
     }
-    val results = (local + online.filter { o -> local.none { it.id == o.id } })
+    val typedId = query.trim().toIntOrNull()
+    val results = (local + online.filter { o -> local.none { it.id == o.id } }).let { list ->
+        if (typedId != null && list.none { it.id == typedId }) listOf(ItemHit(typedId, ItemDb[typedId]?.name ?: "Item-ID $typedId")) + list
+        else list
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
