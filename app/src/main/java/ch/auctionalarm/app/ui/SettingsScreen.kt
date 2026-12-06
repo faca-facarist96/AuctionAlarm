@@ -62,6 +62,8 @@ fun SettingsScreen() {
     var cut by remember { mutableStateOf("%.1f".format(s.cutPercent).removeSuffix(".0").removeSuffix(",0")) }
     var deal by remember { mutableStateOf(s.dealPercent.toString()) }
     var undercut by remember { mutableStateOf(s.undercutAlerts) }
+    var hourly by remember { mutableStateOf(s.marketHourly) }
+    var hourlyWifi by remember { mutableStateOf(s.marketWifiOnly) }
     var houses by remember { mutableStateOf(s.houses.toList()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -100,8 +102,22 @@ fun SettingsScreen() {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                     modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Nur im WLAN prüfen", modifier = Modifier.weight(1f))
+                    Text("Verkaufs-Prüfung nur im WLAN", modifier = Modifier.weight(1f))
                     Switch(checked = wifi, onCheckedChange = { wifi = it })
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Ganzen Markt stündlich laden")
+                        Text("Für Preisverlauf und Deals, auch wenn die App zu ist", color = Muted,
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(checked = hourly, onCheckedChange = { hourly = it })
+                }
+                if (hourly) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Markt nur im WLAN laden", modifier = Modifier.weight(1f))
+                        Switch(checked = hourlyWifi, onCheckedChange = { hourlyWifi = it })
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Melden, wenn ich unterboten werde", modifier = Modifier.weight(1f))
@@ -122,10 +138,13 @@ fun SettingsScreen() {
                             s.cutPercent = cut.replace(",", ".").toDoubleOrNull()?.coerceIn(0.0, 50.0) ?: s.cutPercent
                             s.dealPercent = deal.toIntOrNull()?.coerceIn(5, 90) ?: s.dealPercent
                             s.undercutAlerts = undercut
+                            s.marketHourly = hourly
+                            s.marketWifiOnly = hourlyWifi
                             if (changed) { s.token = ""; s.tokenExp = 0 }
                             store.save()
                         }
                         CheckWorker.schedule(context, replace = true)
+                        ch.auctionalarm.app.MarketWorker.schedule(context, replace = true)
                         AppModel.changed()
                         loadHouses()
                     }) { Text("Speichern") }

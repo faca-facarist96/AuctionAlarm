@@ -42,3 +42,40 @@ class CheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         }
     }
 }
+
+/** Loads the whole market of the chosen house once an hour, for price history and deals. */
+class MarketWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val store = Store.get(applicationContext)
+        val house = store.settings.house
+        if (house == 0L || !store.settings.marketHourly) return@withContext Result.success()
+        try {
+            val (items, time) = Market.refresh(applicationContext, store, house)
+            History.get(applicationContext).record(house, time, items.map { Triple(it.item, it.minUnit, it.qty) })
+            Result.success()
+        } catch (e: Exception) {
+            Result.retry()
+        }
+    }
+
+    companion object {
+        private const val NAME = "market-hourly"
+
+        fun schedule(context: Context, replace: Boolean = false) {
+            val s = Store.get(context).settings
+            val wm = WorkManager.getInstance(context)
+            if (!s.marketHourly) {
+                wm.cancelUniqueWork(NAME)
+                return
+            }
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(if (s.marketWifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                .build()
+            val request = PeriodicWorkRequestBuilder<MarketWorker>(1, TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .build()
+            wm.enqueueUniquePeriodicWork(NAME,
+                if (replace) ExistingPeriodicWorkPolicy.UPDATE else ExistingPeriodicWorkPolicy.KEEP, request)
+        }
+    }
+}

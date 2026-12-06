@@ -59,8 +59,13 @@ object Market {
         }
     }
 
+    private val refreshLock = Any()
+
     /** Downloads what changed and returns (items, time of the data). */
-    fun refresh(context: Context, store: Store, house: Long): Pair<List<MarketItem>, Long> {
+    fun refresh(context: Context, store: Store, house: Long): Pair<List<MarketItem>, Long> =
+        synchronized(refreshLock) { doRefresh(context, store, house) }
+
+    private fun doRefresh(context: Context, store: Store, house: Long): Pair<List<MarketItem>, Long> {
         val api = Api(store)
         val f = file(context, house)
         val old = try { if (f.exists()) JSONObject(f.readText()) else null } catch (e: Exception) { null }

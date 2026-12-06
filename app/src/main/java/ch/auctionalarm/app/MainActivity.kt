@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
         CheckWorker.schedule(this)
+        MarketWorker.schedule(this)
         val firstStart = Store.get(this).settings.clientId.isBlank()
         setContent { AuctionTheme { App(firstStart) } }
     }
