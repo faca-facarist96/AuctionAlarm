@@ -61,6 +61,9 @@ object Market {
 
     private val refreshLock = Any()
 
+    /** True if the last refresh got new data from Blizzard (not just "unchanged"). */
+    @Volatile var lastChanged = false
+
     /** Downloads what changed and returns (items, time of the data). */
     fun refresh(context: Context, store: Store, house: Long): Pair<List<MarketItem>, Long> =
         synchronized(refreshLock) { doRefresh(context, store, house) }
@@ -73,6 +76,7 @@ object Market {
         val keys = listOf("items" to base, "commodities" to "$base/commodities")
         val parts = mutableListOf<Part>()
         val out = JSONObject()
+        var anyChanged = false
         for ((key, path) in keys) {
             val previous = old?.optJSONObject(key)
             val ims = previous?.optString("lastModified")?.ifEmpty { null }
@@ -80,6 +84,7 @@ object Market {
             val (changed, lastModified) = api.streamAuctions(path, ims) { l ->
                 acc.getOrPut(l.item) { Acc() }.add(l)
             }
+            if (changed) anyChanged = true
             val part = if (!changed && previous != null) {
                 readPart(previous)
             } else {
@@ -88,6 +93,7 @@ object Market {
             parts.add(part)
             out.put(key, writePart(part))
         }
+        lastChanged = anyChanged
         val now = Api.now()
         out.put("time", now)
         val tmp = File(f.path + ".tmp")

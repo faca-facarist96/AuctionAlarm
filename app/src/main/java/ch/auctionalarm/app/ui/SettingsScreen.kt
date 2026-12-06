@@ -64,6 +64,7 @@ fun SettingsScreen() {
     var undercut by remember { mutableStateOf(s.undercutAlerts) }
     var hourly by remember { mutableStateOf(s.marketHourly) }
     var hourlyWifi by remember { mutableStateOf(s.marketWifiOnly) }
+    var hourlyNotify by remember { mutableStateOf(s.marketNotify) }
     var houses by remember { mutableStateOf(s.houses.toList()) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -118,6 +119,10 @@ fun SettingsScreen() {
                         Text("Markt nur im WLAN laden", modifier = Modifier.weight(1f))
                         Switch(checked = hourlyWifi, onCheckedChange = { hourlyWifi = it })
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Melden, wenn das Auktionshaus aktualisiert wurde", modifier = Modifier.weight(1f))
+                        Switch(checked = hourlyNotify, onCheckedChange = { hourlyNotify = it })
+                    }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Melden, wenn ich unterboten werde", modifier = Modifier.weight(1f))
@@ -140,6 +145,7 @@ fun SettingsScreen() {
                             s.undercutAlerts = undercut
                             s.marketHourly = hourly
                             s.marketWifiOnly = hourlyWifi
+                            s.marketNotify = hourlyNotify
                             if (changed) { s.token = ""; s.tokenExp = 0 }
                             store.save()
                         }

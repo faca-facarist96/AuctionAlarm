@@ -113,6 +113,7 @@ class Settings {
     var widgetText = ""
     var marketHourly = true
     var marketWifiOnly = false
+    var marketNotify = true
 }
 
 /** All app data in one JSON file. Every access goes through synchronized(store). */
@@ -153,6 +154,7 @@ class Store private constructor(private val file: File) {
             settings.widgetText = s.optString("widgetText")
             settings.marketHourly = s.optBoolean("marketHourly", true)
             settings.marketWifiOnly = s.optBoolean("marketWifiOnly", false)
+            settings.marketNotify = s.optBoolean("marketNotify", true)
             s.optJSONObject("houses")?.let { h ->
                 for (k in h.keys()) settings.houses[k.toLong()] = h.getString(k)
             }
@@ -193,6 +195,7 @@ class Store private constructor(private val file: File) {
             put("undercutAlerts", settings.undercutAlerts); put("dealPercent", settings.dealPercent)
             put("widgetText", settings.widgetText)
             put("marketHourly", settings.marketHourly); put("marketWifiOnly", settings.marketWifiOnly)
+            put("marketNotify", settings.marketNotify)
             put("houses", JSONObject().apply { settings.houses.forEach { (k, v) -> put(k.toString(), v) } })
         })
         o.put("watches", JSONArray().apply { watches.forEach { put(it.toJson()) } })

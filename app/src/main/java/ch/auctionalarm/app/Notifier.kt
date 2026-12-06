@@ -14,11 +14,14 @@ import androidx.core.app.NotificationManagerCompat
 object Notifier {
     private const val SALES = "sales"
     private const val OTHER = "other"
+    private const val MARKET = "market"
+    private const val MARKET_ID = 4711
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(SALES, "Verkäufe", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(OTHER, "Preis-Alarme und abgelaufene Auktionen", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(MARKET, "Auktionshaus aktualisiert", NotificationManager.IMPORTANCE_DEFAULT))
     }
 
     fun send(context: Context, events: List<Checker.Event>) {
@@ -48,6 +51,29 @@ object Notifier {
             } catch (e: SecurityException) {
                 // notifications not allowed
             }
+        }
+    }
+
+    /** One replaceable notification: "auction house updated". */
+    fun market(context: Context, title: String, text: String) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+        createChannels(context)
+        val open = PendingIntent.getActivity(
+            context, 1, Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = NotificationCompat.Builder(context, MARKET)
+            .setSmallIcon(R.drawable.ic_coin)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(MARKET_ID, n)
+        } catch (e: SecurityException) {
         }
     }
 }

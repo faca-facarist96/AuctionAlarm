@@ -51,7 +51,24 @@ class MarketWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         if (house == 0L || !store.settings.marketHourly) return@withContext Result.success()
         try {
             val (items, time) = Market.refresh(applicationContext, store, house)
-            History.get(applicationContext).record(house, time, items.map { Triple(it.item, it.minUnit, it.qty) })
+            val history = History.get(applicationContext)
+            history.record(house, time, items.map { Triple(it.item, it.minUnit, it.qty) })
+            if (Market.lastChanged && store.settings.marketNotify) {
+                val typical = history.typical(house)
+                val limit = 1 - store.settings.dealPercent / 100.0
+                val cut = 1 - store.settings.cutPercent / 100.0
+                val deals = items.count { m ->
+                    val t = typical[m.item] ?: return@count false
+                    m.minUnit <= t * limit && m.offers.any { it.unit <= t * limit && t * cut - it.unit > 0 }
+                }
+                ItemDb.init(applicationContext)
+                val vendor = items.count { m -> ItemDb[m.item]?.sell?.let { it > 0 && m.minUnit < it } ?: false }
+                val clock = java.text.SimpleDateFormat("HH:mm", java.util.Locale.GERMANY).format(java.util.Date())
+                val parts = mutableListOf("${items.size} Items im Angebot")
+                if (typical.isNotEmpty()) parts.add("$deals Schnäppchen")
+                if (vendor > 0) parts.add("$vendor unter Händlerpreis")
+                Notifier.market(applicationContext, "Auktionshaus aktualisiert ($clock)", parts.joinToString(" · "))
+            }
             Result.success()
         } catch (e: Exception) {
             Result.retry()
