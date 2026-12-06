@@ -48,8 +48,9 @@ class Api(private val store: Store) {
         return s.token
     }
 
-    private fun open(path: String, kind: String, query: String = "", ifModifiedSince: String? = null): HttpURLConnection {
-        val url = "https://${s.region}.api.blizzard.com$path?namespace=$kind-forever-${s.region}&locale=${s.locale}$query"
+    private fun open(path: String, kind: String, query: String = "", ifModifiedSince: String? = null,
+                     region: String = s.region): HttpURLConnection {
+        val url = "https://$region.api.blizzard.com$path?namespace=$kind-forever-$region&locale=${s.locale}$query"
         for (attempt in 0..1) {
             val conn = URL(url).openConnection() as HttpURLConnection
             conn.connectTimeout = 20_000
@@ -173,19 +174,36 @@ class Api(private val store: Store) {
         return Pair(true, lastModified)
     }
 
-    /** Name, quality, vendor prices and class of an item. */
+    /**
+     * Name, quality, vendor prices and class of an item. Blizzard's Forever item
+     * database is incomplete in some regions, so this falls back to the other
+     * region and then to the item search before giving up.
+     */
     fun itemInfo(id: Int): ItemInfo? {
-        val conn = open("/data/wow/item/$id", "static")
-        val code = conn.responseCode
-        if (code == 404) {
+        val regions = listOf(s.region) + listOf("eu", "us").filter { it != s.region }
+        for (region in regions) {
+            val conn = open("/data/wow/item/$id", "static", region = region)
+            val code = conn.responseCode
+            if (code == 200) {
+                val o = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                return parseItem(id, o)
+            }
             conn.disconnect()
-            return ItemInfo("Item $id", "COMMON", null, 0, 0, -1, -1)
+            if (code != 404) throw ApiException("Blizzard-API antwortet $code", code)
         }
-        if (code != 200) {
-            conn.disconnect()
-            throw ApiException("Blizzard-API antwortet $code", code)
+        // last try: the search index sometimes knows items the item endpoint does not
+        try {
+            val o = getJson("/data/wow/search/item", "static", "&id=$id")
+            val data = o.optJSONArray("results")?.optJSONObject(0)?.optJSONObject("data")
+            if (data != null) return parseItem(id, data)
+        } catch (e: Exception) {
+            // ignore
         }
-        val o = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        // unknown to Blizzard: keep the ID, prices still work from the auction house
+        return ItemInfo("Item $id", "COMMON", null, 0, 0, -1, -1)
+    }
+
+    private fun parseItem(id: Int, o: JSONObject): ItemInfo {
         val quality = o.optJSONObject("quality")?.optString("type") ?: "COMMON"
         val sell = o.optLong("sell_price",
             o.optJSONObject("preview_item")?.optJSONObject("sell_price")?.optLong("value", 0) ?: 0)
@@ -203,8 +221,13 @@ class Api(private val store: Store) {
 
     /** Icon URL of an item, or "" if it has none. */
     fun itemIcon(id: Int): String {
-        val conn = open("/data/wow/media/item/$id", "static")
-        val code = conn.responseCode
+        var conn = open("/data/wow/media/item/$id", "static")
+        var code = conn.responseCode
+        if (code == 404) {
+            conn.disconnect()
+            conn = open("/data/wow/media/item/$id", "static", region = if (s.region == "us") "eu" else "us")
+            code = conn.responseCode
+        }
         if (code != 200) {
             conn.disconnect()
             if (code == 404) return ""
