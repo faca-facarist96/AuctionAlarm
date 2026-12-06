@@ -128,28 +128,39 @@ class Api(private val store: Store) {
      * Returns null when unchanged since [ifModifiedSince].
      */
     fun listings(path: String, wanted: Set<Int>, ifModifiedSince: String?): Pair<List<Listing>, String?>? {
+        val out = mutableListOf<Listing>()
+        val (changed, lastModified) = streamAuctions(path, ifModifiedSince) { l ->
+            if (l.item in wanted) out.add(l)
+        }
+        return if (changed) Pair(out, lastModified) else null
+    }
+
+    /**
+     * Streams every auction of [path] to [onAuction] without keeping the whole
+     * response in memory. Returns (false, ...) when unchanged since [ifModifiedSince].
+     */
+    fun streamAuctions(path: String, ifModifiedSince: String?, onAuction: (Listing) -> Unit): Pair<Boolean, String?> {
         val conn = open(path, "dynamic", "", ifModifiedSince)
         val code = conn.responseCode
         if (code == 304) {
             conn.disconnect()
-            return null
+            return Pair(false, ifModifiedSince)
         }
         if (code == 404) {
             conn.disconnect()
-            return Pair(emptyList(), null)
+            return Pair(true, null)
         }
         if (code != 200) {
             conn.disconnect()
             throw ApiException("Blizzard-API antwortet $code", code)
         }
         val lastModified = conn.getHeaderField("Last-Modified")
-        val out = mutableListOf<Listing>()
         JsonReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { r ->
             r.beginObject()
             while (r.hasNext()) {
                 if (r.nextName() == "auctions" && r.peek() == JsonToken.BEGIN_ARRAY) {
                     r.beginArray()
-                    while (r.hasNext()) readAuction(r, wanted)?.let { out.add(it) }
+                    while (r.hasNext()) readAuction(r)?.let(onAuction)
                     r.endArray()
                 } else {
                     r.skipValue()
@@ -157,10 +168,45 @@ class Api(private val store: Store) {
             }
             r.endObject()
         }
-        return Pair(out, lastModified)
+        return Pair(true, lastModified)
     }
 
-    private fun readAuction(r: JsonReader, wanted: Set<Int>): Listing? {
+    /** Name, quality and media id of an item. */
+    fun itemInfo(id: Int): ItemInfo? {
+        val conn = open("/data/wow/item/$id", "static")
+        val code = conn.responseCode
+        if (code == 404) {
+            conn.disconnect()
+            return ItemInfo("Item $id", "COMMON", null)
+        }
+        if (code != 200) {
+            conn.disconnect()
+            throw ApiException("Blizzard-API antwortet $code", code)
+        }
+        val o = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        val quality = o.optJSONObject("quality")?.optString("type") ?: "COMMON"
+        return ItemInfo(nameOf(o.opt("name")) ?: "Item $id", quality, null)
+    }
+
+    /** Icon URL of an item, or "" if it has none. */
+    fun itemIcon(id: Int): String {
+        val conn = open("/data/wow/media/item/$id", "static")
+        val code = conn.responseCode
+        if (code != 200) {
+            conn.disconnect()
+            if (code == 404) return ""
+            throw ApiException("Blizzard-API antwortet $code", code)
+        }
+        val o = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        val assets = o.optJSONArray("assets") ?: return ""
+        for (i in 0 until assets.length()) {
+            val a = assets.optJSONObject(i) ?: continue
+            if (a.optString("key") == "icon") return a.optString("value")
+        }
+        return ""
+    }
+
+    private fun readAuction(r: JsonReader): Listing? {
         var id = 0L
         var item = 0
         var qty = 1
@@ -199,7 +245,7 @@ class Api(private val store: Store) {
             }
         }
         r.endObject()
-        if (item !in wanted) return null
+        if (item == 0) return null
         val total = buyout ?: unit?.let { it * qty } ?: bid ?: 0.0
         val u = unit ?: if (qty > 0) total / qty else total
         return Listing(id, item, qty, u, total, timeLeft)
