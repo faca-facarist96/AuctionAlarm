@@ -47,6 +47,13 @@ object ItemDb {
         } catch (e: Exception) {
             // start fresh
         }
+        // once: forget items cached without a name, so the new region fallback can find them
+        val marker = File(context.applicationContext.filesDir, "items_v2")
+        if (!marker.exists()) {
+            items.entries.removeIf { it.value.name.startsWith("Item ") }
+            dirty = true
+            marker.writeText("1")
+        }
     }
 
     operator fun get(id: Int): ItemInfo? = items[id]
