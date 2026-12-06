@@ -50,16 +50,20 @@ class PriceAlert(
     var lowest: Double = -1.0,
     var lowestQty: Int = 0,
     var notifiedAuction: Long = 0,
+    var lastHit: Long = 0,        // when the alarm last fired
+    var qtyBelow: Int = 0,        // pieces currently offered at or below maxUnit
 ) {
     fun toJson() = JSONObject().apply {
         put("id", id); put("item", item); put("name", name); put("maxUnit", maxUnit)
         put("lowest", lowest); put("lowestQty", lowestQty); put("notifiedAuction", notifiedAuction)
+        put("lastHit", lastHit); put("qtyBelow", qtyBelow)
     }
 
     companion object {
         fun from(o: JSONObject) = PriceAlert(
             o.getLong("id"), o.getInt("item"), o.getString("name"), o.getDouble("maxUnit"),
             o.optDouble("lowest", -1.0), o.optInt("lowestQty"), o.optLong("notifiedAuction"),
+            o.optLong("lastHit"), o.optInt("qtyBelow"),
         )
     }
 }

@@ -16,6 +16,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.runtime.key
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Search
@@ -132,12 +136,20 @@ fun ItemPickerDialog(title: String, onPick: (Int) -> Unit, onDismiss: () -> Unit
 }
 
 @Composable
+private fun DialogTitle(itemId: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        ItemIcon(itemId, 36.dp); Spacer(Modifier.width(10.dp))
+        Text(ItemDb.name(itemId), color = qualityColor(ItemDb[itemId]?.quality), maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
 fun AddWatchDialog(itemId: Int, onDone: (added: Boolean) -> Unit) {
     val context = LocalContext.current
     val suggested = AppModel.market.firstOrNull { it.item == itemId }?.minUnit
     var qty by remember { mutableStateOf("1") }
-    var price by remember { mutableStateOf(suggested?.let { Money.format(it) } ?: "") }
-    var buy by remember { mutableStateOf("") }
+    var price by remember { mutableStateOf(suggested) }
+    var buy by remember { mutableStateOf<Double?>(null) }
     val hours = listOf(12, 24, 48, 0)
     val labels = listOf("12 h", "24 h", "48 h", "weiss nicht")
     var chosen by remember { mutableIntStateOf(1) }
@@ -145,22 +157,15 @@ fun AddWatchDialog(itemId: Int, onDone: (added: Boolean) -> Unit) {
 
     AlertDialog(
         onDismissRequest = { onDone(false) },
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ItemIcon(itemId, 36.dp); Spacer(Modifier.width(10.dp))
-                Text(ItemDb.name(itemId), color = qualityColor(ItemDb[itemId]?.quality))
-            }
-        },
+        title = { DialogTitle(itemId) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Was hast du eingestellt? Menge und Preis müssen genau stimmen.", color = Muted,
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedTextField(qty, { qty = it.filter(Char::isDigit) }, label = { Text("Menge") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(price, { price = it }, label = { Text("Preis pro Stück") },
-                    placeholder = { Text("z. B. 21s oder 1g 50s") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(buy, { buy = it }, label = { Text("Einkaufspreis pro Stück (optional)") },
-                    placeholder = { Text("für die Gewinnberechnung") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                MoneyInput("Preis pro Stück", suggested, { price = it })
+                MoneyInput("Einkaufspreis pro Stück (optional, für Gewinn)", null, { buy = it })
                 Text("Laufzeit", style = MaterialTheme.typography.labelLarge)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     labels.forEachIndexed { i, l -> FilterChip(selected = chosen == i, onClick = { chosen = i }, label = { Text(l) }) }
@@ -171,17 +176,16 @@ fun AddWatchDialog(itemId: Int, onDone: (added: Boolean) -> Unit) {
         confirmButton = {
             TextButton(onClick = {
                 val n = qty.toIntOrNull()
-                val p = Money.parse(price)
-                val b = if (buy.isBlank()) 0.0 else Money.parse(buy)
-                if (n == null || n <= 0 || p == null || b == null) {
-                    error = "Menge oder Preis ungültig (z. B. 20 und 21s)."
+                val p = price
+                if (n == null || n <= 0 || p == null || p <= 0) {
+                    error = "Bitte Menge und Preis eintragen."
                     return@TextButton
                 }
                 val store = Store.get(context)
                 val now = Api.now()
                 synchronized(store) {
                     store.watches.add(Watch(store.newId(), itemId, ItemDb.name(itemId), n, p,
-                        if (hours[chosen] > 0) now + hours[chosen] * 3600L else 0L, now, buyUnit = b))
+                        if (hours[chosen] > 0) now + hours[chosen] * 3600L else 0L, now, buyUnit = buy ?: 0.0))
                     store.save()
                 }
                 AppModel.changed()
@@ -193,50 +197,92 @@ fun AddWatchDialog(itemId: Int, onDone: (added: Boolean) -> Unit) {
     )
 }
 
+/** New price alarm for [itemId], or edit [existing]. */
 @Composable
-fun AddAlertDialog(itemId: Int, onDone: (added: Boolean) -> Unit) {
+fun AddAlertDialog(itemId: Int, existing: PriceAlert? = null, onDone: (added: Boolean) -> Unit) {
     val context = LocalContext.current
-    val current = AppModel.market.firstOrNull { it.item == itemId }?.minUnit
-    var price by remember { mutableStateOf("") }
+    val m = AppModel.market.firstOrNull { it.item == itemId }
+    val current = m?.minUnit
+    val typical = AppModel.typical[itemId]
+    val vendor = ItemDb[itemId]?.sell?.takeIf { it > 0 }?.toDouble()
+    val start = existing?.maxUnit ?: current?.let { it * 0.9 }
+    var price by remember { mutableStateOf(start) }
+    var version by remember { mutableIntStateOf(0) }   // re-creates the input when a suggestion is tapped
     var error by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = { onDone(false) },
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                ItemIcon(itemId, 36.dp); Spacer(Modifier.width(10.dp))
-                Text(ItemDb.name(itemId), color = qualityColor(ItemDb[itemId]?.quality))
-            }
-        },
+        title = { DialogTitle(itemId) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (current != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Aktuell ab ", color = Muted); MoneyText(current, MaterialTheme.typography.bodyMedium)
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        PriceLine("Jetzt günstigstes", current, if (m != null) "${m.qty} Stück im Angebot" else "zurzeit nicht im Angebot")
+                        PriceLine("Üblich (7 Tage)", typical, null)
+                        if (vendor != null) PriceLine("Händler zahlt", vendor, null)
                     }
                 }
-                OutlinedTextField(price, { price = it }, label = { Text("Melden bei höchstens (pro Stück)") },
-                    placeholder = { Text("z. B. 18s") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Text("Du bekommst eine Meldung, sobald jemand dieses Item für höchstens diesen Preis pro Stück einstellt.",
+                    color = Muted, style = MaterialTheme.typography.bodySmall)
+                key(version) { MoneyInput("Mein Wunschpreis pro Stück", price, { price = it }) }
+                val base = current ?: typical
+                if (base != null) {
+                    Text("Schnellauswahl", style = MaterialTheme.typography.labelLarge)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(10, 20, 30, 50).forEach { pct ->
+                            FilterChip(selected = false, onClick = { price = base * (100 - pct) / 100; version++ },
+                                label = { Text("−$pct %") })
+                        }
+                        if (vendor != null) {
+                            FilterChip(selected = false, onClick = { price = vendor; version++ }, label = { Text("Händlerpreis") })
+                        }
+                    }
+                }
+                price?.let { p ->
+                    if (current != null && p >= current) {
+                        Text("✔ Das gibt es schon jetzt zu diesem Preis – du wirst gleich benachrichtigt.",
+                            color = Positive, style = MaterialTheme.typography.bodySmall)
+                    } else if (current != null && current > 0) {
+                        Text("Der Preis muss noch um %.0f %% fallen.".format((current - p) / current * 100),
+                            color = Muted, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
             TextButton(onClick = {
-                val p = Money.parse(price)
-                if (p == null) {
-                    error = "Preis ungültig (z. B. 18s oder 1g 20s)."
+                val p = price
+                if (p == null || p <= 0) {
+                    error = "Bitte einen Preis eintragen."
                     return@TextButton
                 }
                 val store = Store.get(context)
                 synchronized(store) {
-                    store.alerts.add(PriceAlert(store.newId(), itemId, ItemDb.name(itemId), p))
+                    if (existing != null) {
+                        existing.maxUnit = p
+                        existing.notifiedAuction = 0
+                    } else {
+                        store.alerts.add(PriceAlert(store.newId(), itemId, ItemDb.name(itemId), p))
+                    }
                     store.save()
                 }
                 AppModel.changed()
                 onDone(true)
                 AppModel.scope.launch { AppModel.checkNow(context.applicationContext) }
-            }) { Text("Hinzufügen") }
+            }) { Text(if (existing != null) "Speichern" else "Alarm setzen") }
         },
         dismissButton = { TextButton(onClick = { onDone(false) }) { Text("Abbrechen") } },
     )
+}
+
+@Composable
+private fun PriceLine(label: String, copper: Double?, note: String?) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodySmall, color = Muted)
+            note?.let { Text(it, style = MaterialTheme.typography.labelSmall, color = Muted) }
+        }
+        if (copper != null) MoneyText(copper, MaterialTheme.typography.bodyMedium) else Text("–", color = Muted)
+    }
 }

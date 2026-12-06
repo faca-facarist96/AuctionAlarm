@@ -12,8 +12,8 @@ android {
         applicationId = "ch.auctionalarm.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 9
-        versionName = "4.1"
+        versionCode = 10
+        versionName = "4.2"
     }
 
     // Fixed key, so every build can be installed over the previous one and keeps the app data.

@@ -17,11 +17,17 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -174,33 +180,104 @@ fun AlertsScreen() {
     @Suppress("UNUSED_VARIABLE") val v = AppModel.storeVersion + AppModel.itemsVersion
     val alerts = synchronized(store) { store.alerts.toList() }
     val market = AppModel.market
+    var editing by remember { mutableStateOf<PriceAlert?>(null) }
+
+    androidx.compose.runtime.LaunchedEffect(store.settings.house) { AppModel.loadMarket(context, force = false) }
 
     if (alerts.isEmpty()) {
         EmptyHint("Keine Preis-Alarme",
-            "Mit + oder im Markt ein Item wählen und einen Höchstpreis festlegen. " +
-                "Du bekommst eine Meldung, sobald es so günstig angeboten wird.")
+            "Tippe auf + oder im Markt auf ein Item und lege deinen Wunschpreis fest. " +
+                "Sobald jemand es für diesen Preis oder günstiger einstellt, bekommst du eine Meldung.")
         return
     }
+
+    // current lowest price and pieces at or below the limit, preferring fresh market data
+    fun status(a: PriceAlert): Pair<Double?, Int> {
+        val m = market.firstOrNull { it.item == a.item }
+        return if (m != null) m.minUnit to m.offers.filter { it.unit <= a.maxUnit + 0.5 }.sumOf { it.qty }
+        else (a.lowest.takeIf { it >= 0 }) to a.qtyBelow
+    }
+    val (hit, waiting) = alerts.partition { status(it).second > 0 }
+
     LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp)) {
-        items(alerts, key = { it.id }) { a: PriceAlert ->
-            ItemCard(a.item, onDelete = {
-                synchronized(store) { store.alerts.remove(a); store.save() }
-                AppModel.changed()
-            }) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Melden bei ≤ ", color = Muted)
-                    MoneyText(a.maxUnit, MaterialTheme.typography.bodyMedium)
+        if (store.settings.house == 0L) {
+            item {
+                Text("Preis-Alarme brauchen ein fest gewähltes Auktionshaus (Mehr → Einstellungen).",
+                    color = Gold, modifier = Modifier.padding(16.dp))
+            }
+        }
+        if (hit.isNotEmpty()) {
+            item { SectionTitle("✔ Jetzt zu deinem Preis erhältlich", Positive) }
+            items(hit, key = { it.id }) { a -> AlertCard(a, status(a), onEdit = { editing = a }) }
+        }
+        if (waiting.isNotEmpty()) {
+            item { SectionTitle("⏳ Warten auf deinen Preis", Muted) }
+            items(waiting, key = { it.id }) { a -> AlertCard(a, status(a), onEdit = { editing = a }) }
+        }
+        item {
+            Text("Tippe auf einen Alarm, um den Preis zu ändern. Die App prüft etwa alle 15 Minuten; Blizzard aktualisiert stündlich.",
+                color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(16.dp))
+        }
+    }
+
+    editing?.let { a -> AddAlertDialog(a.item, existing = a) { editing = null } }
+}
+
+@Composable
+private fun SectionTitle(text: String, color: Color) {
+    Text(text, style = MaterialTheme.typography.titleSmall, color = color, fontWeight = FontWeight.SemiBold,
+        modifier = Modifier.padding(start = 20.dp, top = 14.dp, bottom = 4.dp))
+}
+
+@Composable
+private fun AlertCard(a: PriceAlert, status: Pair<Double?, Int>, onEdit: () -> Unit) {
+    val context = LocalContext.current
+    val store = Store.get(context)
+    val (current, qtyBelow) = status
+    val reached = qtyBelow > 0
+    val info = ItemDb[a.item]
+    Card(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clickable(onClick = onEdit),
+        colors = CardDefaults.cardColors(
+            containerColor = if (reached) Positive.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ItemIcon(a.item)
+                Spacer(Modifier.width(12.dp))
+                Text(info?.name ?: a.name, Modifier.weight(1f), color = qualityColor(info?.quality),
+                    fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                IconButton(onClick = {
+                    synchronized(store) { store.alerts.remove(a); store.save() }
+                    AppModel.changed()
+                }) { Icon(Icons.Default.Delete, "Entfernen", tint = Muted) }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    Text("Mein Preis", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    MoneyText(a.maxUnit, MaterialTheme.typography.titleMedium)
                 }
-                val now = market.firstOrNull { it.item == a.item }?.minUnit ?: a.lowest.takeIf { it >= 0 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (now != null) {
-                        Text("Aktuell ab ", color = Muted, style = MaterialTheme.typography.bodySmall)
-                        MoneyText(now, MaterialTheme.typography.bodySmall, bold = false)
-                        if (now <= a.maxUnit) Text("  ✔ im Rahmen", color = Positive, style = MaterialTheme.typography.bodySmall)
-                    } else {
-                        Text("Zurzeit nicht im Angebot", color = Muted, style = MaterialTheme.typography.bodySmall)
-                    }
+                Column(Modifier.weight(1f)) {
+                    Text("Aktuell günstigstes", style = MaterialTheme.typography.labelSmall, color = Muted)
+                    if (current != null) MoneyText(current, MaterialTheme.typography.titleMedium, bold = false)
+                    else Text("nicht im Angebot", color = Muted, style = MaterialTheme.typography.bodyMedium)
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (reached) {
+                Text("$qtyBelow Stück für deinen Preis oder günstiger im Angebot", color = Positive,
+                    style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+            } else if (current != null && current > 0) {
+                val progress = (a.maxUnit / current).toFloat().coerceIn(0f, 1f)
+                LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth(),
+                    color = Gold, trackColor = MaterialTheme.colorScheme.surfaceContainerHighest)
+                Text("Preis muss noch um %.0f %% fallen".format((current - a.maxUnit) / current * 100),
+                    color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+            }
+            if (a.lastHit > 0) {
+                Text("Zuletzt gemeldet: ${fmt.format(Date(a.lastHit * 1000))}", color = Muted,
+                    style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 2.dp))
             }
         }
     }

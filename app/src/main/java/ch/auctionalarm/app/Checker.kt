@@ -132,15 +132,19 @@ object Checker {
                 val offers = market.filter { it.item == a.item }
                 val cheapest = offers.minByOrNull { it.unit }
                 if (cheapest == null) {
-                    a.lowest = -1.0; a.lowestQty = 0
+                    a.lowest = -1.0; a.lowestQty = 0; a.qtyBelow = 0
                     continue
                 }
                 a.lowest = cheapest.unit
                 a.lowestQty = offers.filter { abs(it.unit - cheapest.unit) < 0.5 }.sumOf { it.qty }
-                if (cheapest.unit <= a.maxUnit && cheapest.id != a.notifiedAuction) {
+                val below = offers.filter { it.unit <= a.maxUnit + 0.5 }
+                a.qtyBelow = below.sumOf { it.qty }
+                if (below.isNotEmpty() && cheapest.id != a.notifiedAuction) {
                     a.notifiedAuction = cheapest.id
+                    a.lastHit = now
                     events.add(Event("Preis-Alarm: ${a.name}",
-                        "${a.name} für ${Money.format(cheapest.unit)} (${a.lowestQty} Stück, Limit ${Money.format(a.maxUnit)})", false))
+                        "${a.name}: ${a.qtyBelow} Stück für höchstens ${Money.format(a.maxUnit)} im Angebot – " +
+                            "günstigstes ${Money.format(cheapest.unit)}", false))
                 }
             }
         }
