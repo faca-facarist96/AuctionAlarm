@@ -37,6 +37,18 @@ object AppModel {
     var compareLoading by mutableStateOf(false)
     var compareError by mutableStateOf<String?>(null)
 
+    /** Version name of a newer build on GitHub, or null. */
+    var updateAvailable by mutableStateOf<String?>(null)
+
+    suspend fun checkUpdate(context: Context) {
+        try {
+            val latest = withContext(Dispatchers.IO) { Updater.latest() } ?: return
+            if (latest.first > Updater.installedVersion(context)) updateAvailable = latest.second.ifEmpty { "neu" }
+        } catch (e: Exception) {
+            // offline – try next time
+        }
+    }
+
     /** Market filter preset from elsewhere (e.g. "Kürschnerei"). */
     var marketCategory by mutableStateOf("ALL")
 

@@ -12,14 +12,27 @@ android {
         applicationId = "ch.auctionalarm.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = 8
-        versionName = "4.0.2"
+        versionCode = 9
+        versionName = "4.1"
+    }
+
+    // Fixed key, so every build can be installed over the previous one and keeps the app data.
+    signingConfigs {
+        create("fixed") {
+            storeFile = rootProject.file("keystore/release.jks")
+            storePassword = "auctionalarm"
+            keyAlias = "auctionalarm"
+            keyPassword = "auctionalarm"
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig = signingConfigs.getByName("fixed")
+        }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("fixed")
         }
     }
     compileOptions {

@@ -10,7 +10,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -140,7 +143,21 @@ private fun App(firstStart: Boolean) {
             }
         },
     ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
+        val uri = androidx.compose.ui.platform.LocalUriHandler.current
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        androidx.compose.runtime.LaunchedEffect(Unit) { AppModel.checkUpdate(ctx) }
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().padding(padding)) {
+        AppModel.updateAvailable?.let { v ->
+            androidx.compose.material3.Surface(
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth().clickable { uri.openUri(Updater.APK_URL) },
+            ) {
+                Text("Update verfügbar (Version $v) – tippen zum Herunterladen, danach installieren. Deine Daten bleiben erhalten.",
+                    color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            }
+        }
+        Box(Modifier.fillMaxSize()) {
             when (tab) {
                 Tab.MARKET -> MarketScreen(
                     onAddAlert = { addAlert = it },
@@ -160,6 +177,7 @@ private fun App(firstStart: Boolean) {
                     MorePage.SETTINGS -> SettingsScreen()
                 }
             }
+        }
         }
     }
 

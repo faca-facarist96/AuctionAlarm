@@ -26,10 +26,19 @@ jobs:
         with:
           name: AuctionAlarm-apk
           path: AuctionAlarm.apk
+      - name: Read version
+        id: ver
+        run: |
+          echo "code=$(grep -oP 'versionCode = \K\d+' app/build.gradle.kts)" >> "$GITHUB_OUTPUT"
+          echo "name=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts)" >> "$GITHUB_OUTPUT"
       - name: Publish as release "latest"
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: AuctionAlarm (neueste Version)
+          name: AuctionAlarm ${{ steps.ver.outputs.name }}
+          body: |
+            Neueste Version zum Installieren auf Android.
+            versionCode=${{ steps.ver.outputs.code }}
+            versionName=${{ steps.ver.outputs.name }}
           files: AuctionAlarm.apk
           make_latest: true
