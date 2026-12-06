@@ -1,0 +1,211 @@
+package ch.auctionalarm.app
+
+import android.util.Base64
+import android.util.JsonReader
+import android.util.JsonToken
+import org.json.JSONObject
+import java.io.InputStreamReader
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+
+class ApiException(message: String, val code: Int = 0) : Exception(message)
+
+class ItemHit(val id: Int, val name: String)
+
+/** Blizzard Battle.net Game Data API for WoW Forever. Call from a background thread. */
+class Api(private val store: Store) {
+
+    private val s get() = store.settings
+
+    private fun token(): String {
+        synchronized(store) {
+            if (s.token.isNotEmpty() && s.tokenExp > now() + 300) return s.token
+        }
+        if (s.clientId.isBlank() || s.clientSecret.isBlank()) {
+            throw ApiException("Client ID und Secret fehlen (Einstellungen).")
+        }
+        val conn = URL("https://oauth.battle.net/token").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"
+        conn.doOutput = true
+        conn.connectTimeout = 20_000
+        conn.readTimeout = 30_000
+        val auth = Base64.encodeToString("${s.clientId.trim()}:${s.clientSecret.trim()}".toByteArray(), Base64.NO_WRAP)
+        conn.setRequestProperty("Authorization", "Basic $auth")
+        conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+        conn.outputStream.use { it.write("grant_type=client_credentials".toByteArray()) }
+        val code = conn.responseCode
+        if (code != 200) {
+            conn.disconnect()
+            throw ApiException("Blizzard-Anmeldung fehlgeschlagen ($code). Client ID und Secret prüfen.", code)
+        }
+        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        synchronized(store) {
+            s.token = json.getString("access_token")
+            s.tokenExp = now() + json.optLong("expires_in", 3600)
+            store.save()
+        }
+        return s.token
+    }
+
+    private fun open(path: String, kind: String, query: String = "", ifModifiedSince: String? = null): HttpURLConnection {
+        val url = "https://${s.region}.api.blizzard.com$path?namespace=$kind-forever-${s.region}&locale=${s.locale}$query"
+        for (attempt in 0..1) {
+            val conn = URL(url).openConnection() as HttpURLConnection
+            conn.connectTimeout = 20_000
+            conn.readTimeout = 120_000
+            conn.setRequestProperty("Authorization", "Bearer ${token()}")
+            if (ifModifiedSince != null) conn.setRequestProperty("If-Modified-Since", ifModifiedSince)
+            val code = conn.responseCode
+            if (code == 401 && attempt == 0) {
+                conn.disconnect()
+                synchronized(store) { s.token = ""; s.tokenExp = 0 }
+                continue
+            }
+            return conn
+        }
+        throw ApiException("Blizzard-API: Anmeldung abgelehnt")
+    }
+
+    private fun getJson(path: String, kind: String, query: String = ""): JSONObject {
+        val conn = open(path, kind, query)
+        val code = conn.responseCode
+        if (code != 200) {
+            conn.disconnect()
+            throw ApiException("Blizzard-API antwortet $code für $path", code)
+        }
+        return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+    }
+
+    /** Auction houses of the ruleset: id -> name. */
+    fun houses(): LinkedHashMap<Long, String> {
+        val o = getJson("/data/wow/ruleset/${s.ruleset}/auctions/", "dynamic")
+        val out = linkedMapOf<Long, String>()
+        val arr = o.optJSONArray("auctions") ?: return out
+        for (i in 0 until arr.length()) {
+            val h = arr.optJSONObject(i) ?: continue
+            val id = h.optLong("id", -1)
+            if (id < 0) continue
+            val name = when (val n = h.opt("name")) {
+                is String -> n
+                is JSONObject -> n.optString("en_GB", n.optString("en_US", "Auktionshaus $id"))
+                else -> "Auktionshaus $id"
+            }
+            out[id] = name
+        }
+        return out
+    }
+
+    /** Find items by name (or a numeric item ID). */
+    fun searchItems(query: String): List<ItemHit> {
+        val q = query.trim()
+        q.toIntOrNull()?.let { id ->
+            val o = getJson("/data/wow/item/$id", "static")
+            return listOf(ItemHit(id, nameOf(o.opt("name")) ?: "Item $id"))
+        }
+        val enc = URLEncoder.encode(q, "UTF-8")
+        val o = getJson("/data/wow/search/item", "static", "&name.${s.locale}=$enc&orderby=id&_pageSize=50")
+        val out = mutableListOf<ItemHit>()
+        val results = o.optJSONArray("results") ?: return out
+        for (i in 0 until results.length()) {
+            val data = results.optJSONObject(i)?.optJSONObject("data") ?: continue
+            val id = data.optInt("id", -1)
+            if (id < 0) continue
+            out.add(ItemHit(id, nameOf(data.opt("name")) ?: "Item $id"))
+        }
+        // exact and shorter names first
+        return out.sortedWith(compareBy({ !it.name.equals(q, true) }, { !it.name.startsWith(q, true) }, { it.name.length }))
+    }
+
+    private fun nameOf(n: Any?): String? = when (n) {
+        is String -> n
+        is JSONObject -> n.optString(s.locale).ifEmpty { n.optString("en_GB").ifEmpty { n.optString("en_US") } }.ifEmpty { null }
+        else -> null
+    }
+
+    /**
+     * Item or commodity auctions of one house, keeping only the wanted items.
+     * Returns null when unchanged since [ifModifiedSince].
+     */
+    fun listings(path: String, wanted: Set<Int>, ifModifiedSince: String?): Pair<List<Listing>, String?>? {
+        val conn = open(path, "dynamic", "", ifModifiedSince)
+        val code = conn.responseCode
+        if (code == 304) {
+            conn.disconnect()
+            return null
+        }
+        if (code == 404) {
+            conn.disconnect()
+            return Pair(emptyList(), null)
+        }
+        if (code != 200) {
+            conn.disconnect()
+            throw ApiException("Blizzard-API antwortet $code", code)
+        }
+        val lastModified = conn.getHeaderField("Last-Modified")
+        val out = mutableListOf<Listing>()
+        JsonReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { r ->
+            r.beginObject()
+            while (r.hasNext()) {
+                if (r.nextName() == "auctions" && r.peek() == JsonToken.BEGIN_ARRAY) {
+                    r.beginArray()
+                    while (r.hasNext()) readAuction(r, wanted)?.let { out.add(it) }
+                    r.endArray()
+                } else {
+                    r.skipValue()
+                }
+            }
+            r.endObject()
+        }
+        return Pair(out, lastModified)
+    }
+
+    private fun readAuction(r: JsonReader, wanted: Set<Int>): Listing? {
+        var id = 0L
+        var item = 0
+        var qty = 1
+        var unit: Double? = null
+        var buyout: Double? = null
+        var bid: Double? = null
+        var timeLeft = ""
+        if (r.peek() != JsonToken.BEGIN_OBJECT) {
+            r.skipValue(); return null
+        }
+        r.beginObject()
+        while (r.hasNext()) {
+            val name = r.nextName()
+            if (r.peek() == JsonToken.NULL) {
+                r.nextNull(); continue
+            }
+            when (name) {
+                "id" -> id = r.nextLong()
+                "item" -> {
+                    if (r.peek() == JsonToken.BEGIN_OBJECT) {
+                        r.beginObject()
+                        while (r.hasNext()) {
+                            if (r.nextName() == "id" && r.peek() == JsonToken.NUMBER) item = r.nextInt() else r.skipValue()
+                        }
+                        r.endObject()
+                    } else if (r.peek() == JsonToken.NUMBER) {
+                        item = r.nextInt()
+                    } else r.skipValue()
+                }
+                "quantity" -> qty = r.nextInt()
+                "unit_price" -> unit = r.nextDouble()
+                "buyout" -> buyout = r.nextDouble()
+                "bid" -> bid = r.nextDouble()
+                "time_left" -> timeLeft = r.nextString()
+                else -> r.skipValue()
+            }
+        }
+        r.endObject()
+        if (item !in wanted) return null
+        val total = buyout ?: unit?.let { it * qty } ?: bid ?: 0.0
+        val u = unit ?: if (qty > 0) total / qty else total
+        return Listing(id, item, qty, u, total, timeLeft)
+    }
+
+    companion object {
+        fun now() = System.currentTimeMillis() / 1000
+    }
+}

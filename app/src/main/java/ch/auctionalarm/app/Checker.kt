@@ -1,0 +1,184 @@
+package ch.auctionalarm.app
+
+import android.content.Context
+import kotlin.math.abs
+
+/**
+ * One check: download the auction snapshot of the chosen house, compare it with
+ * the user's auctions and price alerts, and send notifications.
+ */
+object Checker {
+    private const val GRACE_BEFORE_EXPIRY = 45 * 60L
+    private const val UNMATCHED_GIVE_UP = 4 * 3600L
+    private val lock = Any()
+
+    class Event(val title: String, val line: String, val sale: Boolean)
+
+    fun run(context: Context): String {
+        synchronized(lock) { return check(context) }
+    }
+
+    private fun check(context: Context): String {
+        val store = Store.get(context)
+        val api = Api(store)
+        val now = Api.now()
+        val events = mutableListOf<Event>()
+
+        val (active, alerts, house) = synchronized(store) {
+            Triple(store.watches.filter { it.active }, store.alerts.toList(), store.settings.house)
+        }
+        if (active.isEmpty() && alerts.isEmpty()) {
+            return finish(store, "Nichts zu prüfen.", events, context)
+        }
+
+        // which houses to download
+        val houses = mutableSetOf<Long>()
+        if (house != 0L) {
+            houses.add(house)
+        } else {
+            if (active.none { it.apiId == 0L }) {
+                return finish(store, "Bitte in den Einstellungen dein Auktionshaus wählen.", events, context)
+            }
+            val all = synchronized(store) {
+                if (store.settings.houses.isEmpty() || store.settings.housesLoaded < now - 86400) null
+                else store.settings.houses.keys.toList()
+            } ?: api.houses().also { h ->
+                synchronized(store) {
+                    store.settings.houses = h
+                    store.settings.housesLoaded = now
+                }
+            }.keys.toList()
+            houses.addAll(all)
+        }
+
+        val wanted = (active.map { it.item } + alerts.map { it.item }).toSet()
+        val snapshots = mutableMapOf<Long, List<Listing>>()
+        for (h in houses) snapshots[h] = fetchHouse(api, store, h, wanted)
+
+        synchronized(store) {
+            // ---- my auctions
+            val claimed = store.watches.filter { it.active && it.apiId != 0L }.map { it.apiId }.toMutableSet()
+            for (w in store.watches.filter { it.active }) {
+                if (w.apiId != 0L) {
+                    val snap = snapshots[house] ?: snapshots.values.flatten()
+                    val cur = snap.firstOrNull { it.id == w.apiId }
+                    if (cur != null) {
+                        if (cur.qty < w.lastQty) {
+                            val sold = w.lastQty - cur.qty
+                            events.add(Event("Teilverkauf: ${w.name}", "${w.name} ×$sold – ${Money.format(w.unit * sold)}", true))
+                        }
+                        w.lastQty = cur.qty
+                        w.lastTimeLeft = cur.timeLeft
+                        continue
+                    }
+                    w.status = verdict(w, now)
+                    w.finished = now
+                    val line = "${w.name} ×${w.lastQty} – ${Money.format(w.unit * w.lastQty)}"
+                    when (w.status) {
+                        "sold" -> events.add(Event("Verkauft: ${w.name}", line, true))
+                        "maybe" -> events.add(Event("Verkauft oder abgelaufen: ${w.name}", line, true))
+                        else -> events.add(Event("Abgelaufen: ${w.name}", line, false))
+                    }
+                    continue
+                }
+                // not found yet: look for a matching listing, newest first
+                var best: Pair<Long, Listing>? = null
+                for ((h, snap) in snapshots) {
+                    for (l in snap) {
+                        if (l.id in claimed || l.item != w.item || l.qty != w.qty) continue
+                        if (!priceMatches(w, l)) continue
+                        if (best == null || l.id > best.second.id) best = Pair(h, l)
+                    }
+                }
+                if (best != null) {
+                    val (h, l) = best
+                    w.apiId = l.id
+                    w.lastQty = l.qty
+                    w.lastTimeLeft = l.timeLeft
+                    claimed.add(l.id)
+                    if (store.settings.house == 0L) {
+                        store.settings.house = h
+                        store.settings.houseName = store.settings.houses[h] ?: "Auktionshaus $h"
+                    }
+                } else if (now - w.added > UNMATCHED_GIVE_UP || (w.expires != 0L && w.expires < now)) {
+                    w.status = "unmatched"
+                    w.finished = now
+                }
+            }
+
+            // ---- price alerts
+            val chosen = store.settings.house
+            val market = if (chosen != 0L) snapshots[chosen].orEmpty() else emptyList()
+            for (a in store.alerts) {
+                val offers = market.filter { it.item == a.item }
+                val cheapest = offers.minByOrNull { it.unit }
+                if (cheapest == null) {
+                    a.lowest = -1.0; a.lowestQty = 0
+                    continue
+                }
+                a.lowest = cheapest.unit
+                a.lowestQty = offers.filter { abs(it.unit - cheapest.unit) < 0.5 }.sumOf { it.qty }
+                if (cheapest.unit <= a.maxUnit && cheapest.id != a.notifiedAuction) {
+                    a.notifiedAuction = cheapest.id
+                    events.add(Event("Preis-Alarm: ${a.name}",
+                        "${a.name} für ${Money.format(cheapest.unit)} (${a.lowestQty} Stück, Limit ${Money.format(a.maxUnit)})", false))
+                }
+            }
+        }
+
+        val sold = events.count { it.sale }
+        val msg = if (sold > 0) "$sold Verkauf/Verkäufe gemeldet." else "Keine neuen Verkäufe."
+        return finish(store, msg, events, context)
+    }
+
+    private fun finish(store: Store, msg: String, events: List<Event>, context: Context): String {
+        synchronized(store) {
+            store.settings.lastCheck = Api.now()
+            store.settings.lastResult = msg
+            store.save()
+        }
+        Notifier.send(context, events)
+        return msg
+    }
+
+    fun recordError(context: Context, e: Exception) {
+        val store = Store.get(context)
+        synchronized(store) {
+            store.settings.lastCheck = Api.now()
+            store.settings.lastResult = "Fehler: ${e.message ?: e.javaClass.simpleName}"
+            store.save()
+        }
+    }
+
+    private fun fetchHouse(api: Api, store: Store, house: Long, wanted: Set<Int>): List<Listing> {
+        val base = "/data/wow/ruleset/${store.settings.ruleset}/auctions/$house"
+        val out = mutableListOf<Listing>()
+        for (path in listOf(base, "$base/commodities")) {
+            val cached = synchronized(store) { store.cache[path] }
+            val ims = if (cached != null && cached.items.containsAll(wanted)) cached.lastModified else null
+            val result = api.listings(path, wanted, ims)
+            if (result == null && cached != null) {
+                out.addAll(cached.listings.filter { it.item in wanted })
+                continue
+            }
+            val (list, lastModified) = result ?: Pair(emptyList(), null)
+            synchronized(store) { store.cache[path] = CacheEntry(lastModified, wanted, list) }
+            out.addAll(list)
+        }
+        return out
+    }
+
+    private fun priceMatches(w: Watch, l: Listing): Boolean {
+        if (w.unit <= 0) return true
+        return abs(l.unit - w.unit) <= 1.0 || abs(l.total - w.unit * w.qty) <= 1.0 || abs(l.total - w.unit) <= 1.0
+    }
+
+    private fun verdict(w: Watch, now: Long): String {
+        if (w.expires != 0L) return if (now < w.expires - GRACE_BEFORE_EXPIRY) "sold" else "expired"
+        return when (w.lastTimeLeft.uppercase()) {
+            "LONG", "VERY_LONG" -> "sold"
+            "SHORT" -> "expired"
+            else -> "maybe"
+        }
+    }
+}
