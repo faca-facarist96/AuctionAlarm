@@ -13,6 +13,8 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 class CheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun getForegroundInfo(): androidx.work.ForegroundInfo = Notifier.workInfo(applicationContext)
+
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         try {
             Checker.run(applicationContext)
@@ -45,12 +47,15 @@ class CheckWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
 
 /** Loads the whole market of the chosen house once an hour, for price history and deals. */
 class MarketWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun getForegroundInfo(): androidx.work.ForegroundInfo = Notifier.workInfo(applicationContext)
+
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val store = Store.get(applicationContext)
         val house = store.settings.house
         if (house == 0L || !store.settings.marketHourly) return@withContext Result.success()
         try {
             val (items, time) = Market.refresh(applicationContext, store, house)
+            synchronized(store) { store.settings.lastMarketFetch = Api.now(); store.save() }
             val history = History.get(applicationContext)
             history.record(house, time, items.map { Triple(it.item, it.minUnit, it.qty) })
             if (Market.lastChanged && store.settings.marketNotify) {

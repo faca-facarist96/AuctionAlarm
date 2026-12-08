@@ -76,4 +76,16 @@ object Notifier {
         } catch (e: SecurityException) {
         }
     }
+
+    /** Small silent notification WorkManager may need while running expedited work (Android < 12). */
+    fun workInfo(context: Context): androidx.work.ForegroundInfo {
+        createChannels(context)
+        val n = NotificationCompat.Builder(context, OTHER)
+            .setSmallIcon(R.drawable.ic_coin)
+            .setContentTitle("AuctionAlarm prüft das Auktionshaus …")
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setSilent(true)
+            .build()
+        return androidx.work.ForegroundInfo(4712, n)
+    }
 }

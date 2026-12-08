@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
         }
         CheckWorker.schedule(this)
         MarketWorker.schedule(this)
+        Kicker.schedule(this)
         val firstStart = Store.get(this).settings.clientId.isBlank()
         setContent { AuctionTheme { App(firstStart) } }
     }
@@ -147,6 +148,23 @@ private fun App(firstStart: Boolean) {
         val ctx = androidx.compose.ui.platform.LocalContext.current
         androidx.compose.runtime.LaunchedEffect(Unit) { AppModel.checkUpdate(ctx) }
         androidx.compose.foundation.layout.Column(Modifier.fillMaxSize().padding(padding)) {
+        var exempt by androidx.compose.runtime.remember { mutableStateOf(Kicker.ignoresBatteryOptimization(ctx)) }
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            while (true) {
+                exempt = Kicker.ignoresBatteryOptimization(ctx)
+                kotlinx.coroutines.delay(3000)
+            }
+        }
+        if (!exempt && !(tab == Tab.MORE && page == MorePage.SETTINGS)) {
+            androidx.compose.material3.Surface(
+                color = Gold.copy(alpha = 0.2f),
+                modifier = Modifier.fillMaxWidth().clickable { tab = Tab.MORE; page = MorePage.SETTINGS },
+            ) {
+                Text("⚠ Hintergrund-Prüfung wird von Android gebremst – tippen zum Beheben",
+                    color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            }
+        }
         AppModel.updateAvailable?.let { v ->
             androidx.compose.material3.Surface(
                 color = MaterialTheme.colorScheme.primaryContainer,

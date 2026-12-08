@@ -182,6 +182,8 @@ fun SettingsScreen() {
             }
         }
 
+        BackgroundCard()
+
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Hintergrund-Prüfung", style = MaterialTheme.typography.titleMedium)
@@ -207,5 +209,45 @@ private fun HouseOption(label: String, selected: Boolean, onSelect: () -> Unit) 
     ) {
         RadioButton(selected = selected, onClick = onSelect)
         Text(label)
+    }
+}
+
+/** Battery optimisation status and the Samsung "never sleeping apps" hint. */
+@Composable
+fun BackgroundCard() {
+    val context = LocalContext.current
+    var exempt by remember { mutableStateOf(ch.auctionalarm.app.Kicker.ignoresBatteryOptimization(context)) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            exempt = ch.auctionalarm.app.Kicker.ignoresBatteryOptimization(context)
+            kotlinx.coroutines.delay(1500)
+        }
+    }
+    Card(colors = CardDefaults.cardColors(
+        containerColor = if (exempt) MaterialTheme.colorScheme.surfaceContainer else Gold.copy(alpha = 0.15f))) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Im Hintergrund zuverlässig laufen", style = MaterialTheme.typography.titleMedium)
+            if (exempt) {
+                Text("✔ Akku-Einschränkung ist aufgehoben.", color = Positive, style = MaterialTheme.typography.bodySmall)
+            } else {
+                Text("Android bremst die App im Hintergrund aus. Dann kommen Meldungen erst, wenn du sie öffnest.",
+                    style = MaterialTheme.typography.bodySmall)
+                Button(onClick = {
+                    try {
+                        context.startActivity(android.content.Intent(
+                            android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            android.net.Uri.parse("package:" + context.packageName)))
+                    } catch (e: Exception) {
+                        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    }
+                }) { Text("Akku-Einschränkung aufheben") }
+            }
+            Text("Samsung zusätzlich: Einstellungen → Akku → Hintergrund-Nutzungslimits → «Nie schlafende Apps» → + → AuctionAlarm.",
+                color = Muted, style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = {
+                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + context.packageName)))
+            }) { Text("App-Einstellungen öffnen") }
+        }
     }
 }

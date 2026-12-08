@@ -76,6 +76,7 @@ object AppModel {
         try {
             val (items, time) = withContext(Dispatchers.IO) {
                 val result = Market.refresh(context, store, house)
+                synchronized(store) { store.settings.lastMarketFetch = Api.now() }
                 try {
                     History.get(context).record(house, result.second,
                         result.first.map { Triple(it.item, it.minUnit, it.qty) })
