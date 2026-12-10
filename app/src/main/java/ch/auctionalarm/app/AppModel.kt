@@ -49,6 +49,34 @@ object AppModel {
         }
     }
 
+    /** Estimated pieces sold per item in the last 24 hours (from the hourly snapshots). */
+    var sales24 by mutableStateOf<Map<Int, Int>>(emptyMap())
+
+    /** Search tab quick filter: "POPULAR", "DEALS" or "FAV" (set from the start screen too). */
+    var searchPreset by mutableStateOf("POPULAR")
+
+    /** "Meine" tab segment: 0 = ich verkaufe, 1 = ich will kaufen. */
+    var meineSegment by mutableIntStateOf(0)
+
+    class Deal(val m: MarketItem, val usual: Double, val percent: Double, val vendor: Boolean)
+
+    /** Items clearly below their usual price, plus items below what a vendor pays. */
+    fun deals(store: Store): List<Deal> {
+        val limit = 1 - store.settings.dealPercent / 100.0
+        val out = mutableListOf<Deal>()
+        for (m in market) {
+            val t = typical[m.item]
+            if (t != null && t > 0 && m.minUnit <= t * limit) {
+                out.add(Deal(m, t, (t - m.minUnit) / t * 100, false))
+                continue
+            }
+            val sell = ItemDb[m.item]?.sell ?: 0
+            if (sell > 0 && m.minUnit < sell) out.add(Deal(m, sell.toDouble(), (sell - m.minUnit) / sell * 100, true))
+        }
+        // most traded first, so the list is not full of junk nobody buys
+        return out.sortedWith(compareByDescending<Deal> { sales24[it.m.item] ?: 0 }.thenByDescending { it.percent })
+    }
+
     /** Market filter preset from elsewhere (e.g. "Kürschnerei"). */
     var marketCategory by mutableStateOf("ALL")
 
@@ -95,11 +123,12 @@ object AppModel {
 
     private suspend fun loadTypical(context: Context, house: Long) {
         try {
-            val (t, h) = withContext(Dispatchers.IO) {
+            val (t, h, sold) = withContext(Dispatchers.IO) {
                 val hist = History.get(context)
-                hist.typical(house) to hist.hours(house)
+                Triple(hist.typical(house), hist.hours(house),
+                    hist.sales(house, Api.now() - 86400).items.mapValues { it.value.sold })
             }
-            typical = t; historyHours = h
+            typical = t; historyHours = h; sales24 = sold
         } catch (e: Exception) { }
     }
 

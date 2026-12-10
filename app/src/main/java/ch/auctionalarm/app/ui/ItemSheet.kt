@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -72,60 +73,102 @@ private fun ItemDetail(itemId: Int, m: MarketItem?, onAlert: () -> Unit, onWatch
     val info = ItemDb[itemId]
     val fav = synchronized(store) { itemId in store.favorites }
     val typical = AppModel.typical[itemId]
+    val soldPerDay = AppModel.sales24[itemId]
+    var showOffers by remember { mutableStateOf(false) }
 
-    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            ItemIcon(itemId, 56.dp)
+            ItemIcon(itemId, 60.dp)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(info?.name ?: ItemDb.name(itemId), style = MaterialTheme.typography.titleLarge, color = qualityColor(info?.quality))
-                Text(if (m != null) "${m.qty} Stück in ${m.count} Angeboten" else "Zurzeit nicht im Angebot",
-                    style = MaterialTheme.typography.bodySmall, color = Muted)
+                Text(if (m != null) "${m.qty} Stück im Angebot" else "Zurzeit nicht im Angebot",
+                    style = MaterialTheme.typography.bodyMedium, color = Muted)
             }
             IconButton(onClick = { AppModel.toggleFavorite(context, itemId) }) {
-                Icon(if (fav) Icons.Filled.Star else Icons.Outlined.Star, "Favorit", tint = if (fav) Gold else Muted)
+                Icon(if (fav) Icons.Filled.Star else Icons.Outlined.Star, if (fav) "Aus Favoriten entfernen" else "Als Favorit merken",
+                    tint = if (fav) Gold else Muted)
             }
         }
-        Spacer(Modifier.height(14.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Stat("Günstigstes", m?.minUnit, Modifier.weight(1f))
-            Stat("Üblich (7 T.)", typical, Modifier.weight(1f))
-            Stat("Händler zahlt", info?.sell?.takeIf { it > 0 }?.toDouble(), Modifier.weight(1f))
-        }
-        if (m != null && typical != null && typical > 0) {
-            val diff = (m.minUnit - typical) / typical * 100
-            Text(
-                if (diff < 0) "%.0f %% unter dem üblichen Preis".format(-diff) else "%.0f %% über dem üblichen Preis".format(diff),
-                color = if (diff < -10) Positive else Muted, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
-        if (m != null && info != null && info.sell > 0 && m.minUnit < info.sell) {
-            Text("Unter Händlerpreis! Kaufen und beim Händler verkaufen bringt ${ch.auctionalarm.app.Money.format(info.sell - m.minUnit)} pro Stück.",
-                color = Positive, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+
+        androidx.compose.material3.Card(colors = androidx.compose.material3.CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Günstigster Preis pro Stück", style = MaterialTheme.typography.bodySmall, color = Muted)
+                if (m != null) MoneyText(m.minUnit, MaterialTheme.typography.headlineMedium) else Text("–", style = MaterialTheme.typography.headlineMedium)
+                val (verdict, color) = when {
+                    m == null || typical == null || typical <= 0 ->
+                        (if (typical == null) "Noch kein Vergleichspreis – die App sammelt Preise." else "") to Muted
+                    else -> {
+                        val d = (m.minUnit - typical) / typical * 100
+                        when {
+                            d <= -10 -> "%.0f %% günstiger als üblich".format(-d) to Positive
+                            d >= 25 -> "Deutlich teurer als üblich".format(d) to Color(0xFFFFB37A)
+                            d >= 10 -> "Etwas teurer als üblich" to Color(0xFFFFB37A)
+                            else -> "Normaler Preis" to MaterialTheme.colorScheme.onSurface
+                        }
+                    }
+                }
+                if (verdict.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(verdict, color = color, style = MaterialTheme.typography.bodyLarge)
+                        if (typical != null && m != null) {
+                            Text(" (sonst ", color = Muted, style = MaterialTheme.typography.bodyLarge)
+                            MoneyText(typical, MaterialTheme.typography.bodyLarge, bold = false)
+                            Text(")", color = Muted, style = MaterialTheme.typography.bodyLarge)
+                        }
+                    }
+                }
+                val salesText = when {
+                    soldPerDay == null || AppModel.historyHours < 2 -> null
+                    soldPerDay >= 100 -> "Verkauft sich sehr gut – rund $soldPerDay Stück pro Tag"
+                    soldPerDay >= 20 -> "Verkauft sich gut – rund $soldPerDay Stück pro Tag"
+                    soldPerDay > 0 -> "Verkauft sich langsam – rund $soldPerDay Stück pro Tag"
+                    else -> "Verkauft sich kaum"
+                }
+                salesText?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = Color(0xFFCFC4B6)) }
+            }
         }
 
-        Spacer(Modifier.height(16.dp))
         PriceChart(itemId)
 
+        val sell = info?.sell ?: 0
+        if (sell > 0) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Händler zahlt ", color = Muted, style = MaterialTheme.typography.bodyMedium)
+                MoneyText(sell.toDouble(), MaterialTheme.typography.bodyMedium, bold = false)
+                Text(" pro Stück", color = Muted, style = MaterialTheme.typography.bodyMedium)
+            }
+            if (m != null && m.minUnit < sell) {
+                Text("Tipp: Unter Händlerpreis – kaufen und beim Händler verkaufen lohnt sich.", color = Positive,
+                    style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+
         if (m != null && m.offers.isNotEmpty()) {
-            Spacer(Modifier.height(16.dp))
-            Text("Günstigste Angebote (pro Stück)", style = MaterialTheme.typography.titleSmall, color = Muted)
-            Spacer(Modifier.height(4.dp))
-            m.offers.forEach { o ->
-                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    MoneyText(o.unit, MaterialTheme.typography.bodyLarge)
-                    Spacer(Modifier.weight(1f))
-                    Text("${o.qty} Stück", color = Muted)
+            androidx.compose.material3.TextButton(onClick = { showOffers = !showOffers }) {
+                Text(if (showOffers) "Angebote ausblenden" else "Alle Preisstufen anzeigen")
+            }
+            if (showOffers) {
+                m.offers.forEach { o ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        MoneyText(o.unit, MaterialTheme.typography.bodyLarge)
+                        Spacer(Modifier.weight(1f))
+                        Text("${o.qty} Stück", color = Muted)
+                    }
                 }
             }
         }
-        Spacer(Modifier.height(18.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(onClick = onAlert, modifier = Modifier.weight(1f)) { Text("Preis-Alarm") }
-            FilledTonalButton(onClick = onWatch, modifier = Modifier.weight(1f)) { Text("Meine Auktion") }
+
+        Button(onClick = onAlert, modifier = Modifier.fillMaxWidth().height(56.dp),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)) {
+            Text("Melde mich, wenn es günstiger wird", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
         }
-        Text("Item-ID $itemId", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 10.dp))
+        FilledTonalButton(onClick = onWatch, modifier = Modifier.fillMaxWidth().height(56.dp),
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)) {
+            Text("Ich habe das inseriert", fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        }
     }
 }
 
@@ -151,7 +194,7 @@ fun PriceChart(itemId: Int) {
         }
     }
 
-    Text("Preisverlauf (günstigstes Angebot)", style = MaterialTheme.typography.titleSmall, color = Muted)
+    Text("Preis der letzten Zeit", style = MaterialTheme.typography.titleSmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         ranges.forEachIndexed { i, (label, _) ->
             FilterChip(selected = range == i, onClick = { range = i }, label = { Text(label) })
@@ -160,8 +203,7 @@ fun PriceChart(itemId: Int) {
     val pts = points
     if (pts == null || pts.size < 2) {
         Text(
-            "Noch zu wenig Daten. Die App merkt sich die Preise bei jeder Prüfung (Favoriten und deine Items " +
-                "auch im Hintergrund, alle anderen beim Öffnen des Markts).",
+            "Noch zu wenig Daten – die App merkt sich die Preise jede Stunde, dann erscheint hier eine Kurve.",
             color = Muted, style = MaterialTheme.typography.bodySmall,
         )
         return

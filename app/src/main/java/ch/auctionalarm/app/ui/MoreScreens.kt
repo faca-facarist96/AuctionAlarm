@@ -19,6 +19,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
@@ -62,19 +64,22 @@ import java.util.Date
 import java.util.Locale
 
 enum class MorePage(val title: String) {
-    MENU("Mehr"), PROFIT("Gewinn"), CRAFT("Berufe-Rechner"), COMPARE("Fraktionsvergleich"), SETTINGS("Einstellungen")
+    MENU("Mehr Werkzeuge"), SETTINGS("Einstellungen"), ANALYSIS("Marktanalyse"), PROFIT("Verdienst"),
+    CRAFT("Berufe-Rechner"), COMPARE("Fraktionsvergleich")
 }
 
 @Composable
 fun MoreMenu(open: (MorePage) -> Unit, openLeather: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(vertical = 8.dp)) {
-        MenuRow(Icons.Default.Star, "Gewinn-Tracker", "Einnahmen, Gewinn und Top-Items") { open(MorePage.PROFIT) }
-        MenuRow(Icons.Default.Build, "Berufe-Rechner", "Was lohnt sich zu craften? Lederverarbeitung & Co.") { open(MorePage.CRAFT) }
-        MenuRow(Icons.Default.Face, "Kürschnerei-Preise", "Alle Leder, Felle und Schuppen im Markt") { openLeather() }
-        MenuRow(Icons.Default.ShoppingCart, "Fraktionsvergleich", "Horde gegen neutrales Auktionshaus") { open(MorePage.COMPARE) }
-        MenuRow(Icons.Default.Settings, "Einstellungen", "API-Zugang, Auktionshaus, Gebühren, Alarme") { open(MorePage.SETTINGS) }
-        Text("Tipp: Halte auf dem Startbildschirm gedrückt → Widgets → AuctionAlarm, um Verkäufe und Favoriten-Preise " +
-            "direkt zu sehen.", color = Muted, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(20.dp))
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+        MenuRow(Icons.Default.Settings, "Einstellungen", "Blizzard-Zugang, Auktionshaus, Hintergrund") { open(MorePage.SETTINGS) }
+        MenuRow(Icons.Default.Star, "Verdienst", "Was du verkauft und verdient hast") { open(MorePage.PROFIT) }
+        MenuRow(Icons.Default.Info, "Marktanalyse", "Bestseller, Umsatz, Preistrends, Flip-Ideen") { open(MorePage.ANALYSIS) }
+        MenuRow(Icons.Default.Build, "Berufe-Rechner", "Was lohnt sich zu craften?") { open(MorePage.CRAFT) }
+        MenuRow(Icons.Default.Face, "Kürschnerei-Preise", "Leder, Felle und Schuppen im Markt") { openLeather() }
+        MenuRow(Icons.Default.ShoppingCart, "Fraktionsvergleich", "Preise im Horde- und im neutralen Auktionshaus") { open(MorePage.COMPARE) }
+        Text("Tipp: Halte auf dem Startbildschirm deines Handys gedrückt → Widgets → AuctionAlarm, um Verkäufe und " +
+            "Favoriten-Preise direkt zu sehen.", color = Muted, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(20.dp))
     }
 }
 
