@@ -48,7 +48,7 @@ object ItemDb {
             // start fresh
         }
         // once: forget items cached without a name, so the new region fallback can find them
-        val marker = File(context.applicationContext.filesDir, "items_v2")
+        val marker = File(context.applicationContext.filesDir, "items_v3")
         if (!marker.exists()) {
             items.entries.removeIf { it.value.name.startsWith("Item ") }
             dirty = true
@@ -94,7 +94,7 @@ object ItemDb {
                             gate.withPermit {
                                 try {
                                     api.itemInfo(id)?.let { info ->
-                                        info.icon = items[id]?.icon
+                                        if (info.icon == null) info.icon = items[id]?.icon
                                         items[id] = info
                                         dirty = true
                                     }

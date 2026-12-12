@@ -199,8 +199,40 @@ class Api(private val store: Store) {
         } catch (e: Exception) {
             // ignore
         }
-        // unknown to Blizzard: keep the ID, prices still work from the auction house
+        // many Forever items are hidden by Blizzard; Wowhead's tooltip data knows them once a player saw one
+        wowheadInfo(id)?.let { return it }
+        // unknown everywhere: keep the ID, prices still work from the auction house
         return ItemInfo("Item $id", "COMMON", null, 0, 0, -1, -1)
+    }
+
+    /** Name, quality and icon from Wowhead's public tooltip data for WoW Forever. */
+    private fun wowheadInfo(id: Int): ItemInfo? {
+        val urls = listOf(
+            "https://nether.wowhead.com/forever/tooltip/item/$id?locale=0",
+            "https://nether.wowhead.com/tooltip/item/$id?dataEnv=forever&locale=0",
+        )
+        for (u in urls) {
+            try {
+                val conn = URL(u).openConnection() as HttpURLConnection
+                conn.connectTimeout = 10_000
+                conn.readTimeout = 10_000
+                conn.setRequestProperty("User-Agent", "AuctionAlarm/1.0 (Android)")
+                if (conn.responseCode != 200) { conn.disconnect(); continue }
+                val o = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                val name = o.optString("name")
+                if (name.isBlank() || o.has("error")) continue
+                val quality = when (o.optInt("quality", 1)) {
+                    0 -> "POOR"; 2 -> "UNCOMMON"; 3 -> "RARE"; 4 -> "EPIC"; 5 -> "LEGENDARY"; 6 -> "ARTIFACT"; 7 -> "HEIRLOOM"
+                    else -> "COMMON"
+                }
+                val icon = o.optString("icon").takeIf { it.isNotBlank() }
+                    ?.let { "https://wow.zamimg.com/images/wow/icons/large/${it.lowercase()}.jpg" } ?: ""
+                return ItemInfo(name, quality, icon, 0, 0, -1, -1)
+            } catch (e: Exception) {
+                // try the next form
+            }
+        }
+        return null
     }
 
     private fun parseItem(id: Int, o: JSONObject): ItemInfo {
